@@ -1,0 +1,8 @@
+{
+  "owner": "GamerNamless",
+  "repo": "OpenDeckMusic",
+  "visibility": "public",
+  "branch": "main",
+  "description": "OpenDeck Music - multiplatform Flutter + Pure-Rust DSP music aggregator with Cordis-style plugin architecture",
+  "runChecksBeforePush": false
+}

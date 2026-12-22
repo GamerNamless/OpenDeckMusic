@@ -1,0 +1,21 @@
+name: opendeck_plugin_player_audio_service
+description: Cross-platform background audio player plugin (`player:audio_service`) powered by audio_service + just_audio + media_kit.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  audio_service: ^0.18.19
+  just_audio: ^0.10.6
+  opendeck_kernel: ^0.1.0
+  opendeck_music_source_api: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

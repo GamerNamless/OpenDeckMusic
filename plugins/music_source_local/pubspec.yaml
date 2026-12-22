@@ -1,0 +1,16 @@
+name: opendeck_plugin_music_source_local
+description: Local filesystem music source plugin (`music_source:local_files`) scanning audio folders with ID3v1/filename metadata extraction.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  opendeck_kernel: ^0.1.0
+  opendeck_music_source_api: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

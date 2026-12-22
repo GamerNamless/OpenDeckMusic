@@ -1,0 +1,114 @@
+# OpenDeck Music
+
+Мультиплатформенный музыкальный агрегатор (**Flutter + Pure-Rust DSP**) с модульной плагинной архитектурой в стиле **DeepSeek Harness / Cordis**.
+
+Поддерживает **Android, iOS, Windows, macOS и Linux** из единой кодовой базы:
+* **Источники музыки:** Яндекс.Музыка, YouTube Music, Spotify (OAuth PKCE без `client_secret`, ToS-совместимый `PlaybackSource` без обхода DRM) и локальные файлы (ID3v1 + папки).
+* **Фильтрация рекламы внутри плагинов (`_filterAds`):** рекламные вставки, промо-треки, подкасты и UGC отсеиваются до попадания в очередь и медиатеку (переключается в YAML и в Настройках).
+* **Бесконечная очередь (`infiniteMix`):** `async*` round-robin чередование всех подключённых источников.
+* **Pure-Rust DSP-ядро (`native/rust_audio_engine`):** `symphonia` (MP3/AAC/FLAC/OGG/WAV) + `rustfft` (60 FPS эквалайзер с пулом C-буферов без аллокаций) + Pure-Rust BPM-анализатор (±2 BPM) + детектор тишины.
+* **Оффлайн-кэш и перенос библиотеки:** `isar_community` + атомарная загрузка в `cacheDir/<source>_<sourceId>.<ext>` + кроссплатформенный ZIP-экспорт/импорт (только JSON + кэш, без бинарников Isar, с переписыванием `localPath` и опциональным шифрованием токенов PBKDF2 + Encrypt-then-MAC).
+
+---
+
+## Архитектура: ядро + плагины (Dart Pub Workspace)
+
+Проект построен как **Dart Pub Workspace** (`workspace:` в корневом `pubspec.yaml`). Ядро (`kernel/`) является pure-Dart пакетом и **не содержит бизнес-логики или Flutter-зависимостей**. Все возможности монтируются из YAML-профилей ([profile.mobile.yaml](profiles/profile.mobile.yaml), [profile.desktop.yaml](profiles/profile.desktop.yaml)).
+
+Ключевые примитивы ядра (`kernel/`):
+* `EffectScope` — регистрация обратимых побочных эффектов (`add`, `addAsync`, `trackTimer`, `trackSubscription`, `createChild`) с гарантированной отменой в строгом **LIFO**-порядке.
+* `AppContext` — `provide` / `get` / `tryGet`, реактивная инъекция `inject` / `injectScoped`, обратимая обёртка `intercept`, изоляция пространств имён `isolate`, блоковый `effect()` и шина событий `emit` / `on` / `listen`.
+* `PluginManager` — транзакционное монтирование (`mount`, `mountProfile`) с откатом эффектов при ошибке и LIFO `disposeAll()`.
+* `ProfileLoader` — pure-Dart парсер и валидатор YAML-профилей.
+
+### Как добавить новый источник музыки (например, Deezer)
+
+Ядро, `MusicRepository`, `QueueRepository` и UI **не меняются**:
+1. Создайте пакет `plugins/music_source_deezer/` с реализацией `Plugin` + `MusicSource` (включая собственный `_filterAds`) и вызовите `ctx.provide<MusicSource>('music_source:deezer', ...)`.
+2. Добавьте пакет в `workspace:` в `pubspec.yaml`, зарегистрируйте фабрику в `PluginRegistry` и допишите одну строку `- id: music_source:deezer` в `profiles/profile.*.yaml`.
+
+---
+
+## Структура проекта
+
+```text
+OpenDeckMusic/
+├── kernel/                             # Pure-Dart ядро (AppContext, PluginManager, EffectScope, ProfileLoader)
+├── plugins/
+│   ├── plugin_stub/                    # Диагностический плагин-заглушка (dev:stub_probe)
+│   ├── dsp_engine/                     # Прямой dart:ffi мост к Rust (audio_engine.dart)
+│   ├── dsp_bpm/                        # Плагин анализа BPM и тишины (dsp:bpm)
+│   ├── dsp_visualizer/                 # Плагин 60 FPS FFT с пулом C-буферов (dsp:visualizer)
+│   ├── music_source_api/               # Доменные сущности, PlaybackSource, MusicSourceCatalog
+│   ├── music_source_yandex/            # Яндекс.Музыка + _filterAds (music_source:yandex)
+│   ├── music_source_youtube/           # YouTube Music + _filterAds (music_source:youtube_music)
+│   ├── music_source_spotify/           # Spotify PKCE + _filterAds (music_source:spotify)
+│   ├── music_source_local/             # Локальные аудиофайлы + ID3v1 (music_source:local_files)
+│   ├── player_audio_service/           # audio_service + just_audio + media_kit (player:audio_service)
+│   ├── exporter_zip/                   # ZIP JSON-бэкап + PBKDF2/HMAC шифрование (exporter:zip)
+│   ├── ui_theme_dark/                  # Dark / AMOLED-dark ThemeData & DesignTokens (ui:theme_dark)
+│   └── integration_lastfm/             # Desktop Last.fm scrobbler через injectScoped
+├── profiles/
+│   ├── profile.mobile.yaml
+│   └── profile.desktop.yaml
+├── native/rust_audio_engine/           # Pure-Rust DSP крейт (symphonia + rustfft + BPM + C-ABI)
+├── lib/
+│   ├── main.dart, app.dart
+│   ├── core/                           # di/, router/, theme/, update/ (UpdateChecker)
+│   ├── data/                           # local/ (isar_community модели + IsarService), repositories/
+│   ├── domain/                         # entities/, audio/, usecases/ (download, export, import)
+│   ├── features/                       # auth/, player/, library/, queue/, wave/, settings/
+│   └── shared/widgets/                 # AppShell, MiniPlayerBar
+├── test/                               # Unit, widget, golden FFT, Isar, ZIP, E2E integration tests
+├── .github/workflows/release.yml       # Мультиплатформенный CI/CD (Windows, Linux, macOS, Android, iOS)
+├── config.yaml                         # Конфигурация flutter_release_x (FRX)
+└── pubspec.yaml
+```
+
+---
+
+## Локальная сборка
+
+### Предварительные требования
+* **Flutter SDK** `>= 3.50` (`Dart >= 3.14`)
+* **Rust toolchain** (`rustup`, `cargo`, MSVC на Windows)
+* **Windows:** Visual Studio с C++ Desktop workload и CMake
+* **Android:** JDK 17, Android SDK (`cmdline-tools`, NDK), `rustup target add aarch64-linux-android armv7-linux-androideabi`, `cargo install cargo-ndk`
+
+### Сборка под Windows
+```powershell
+# 1. Собрать нативную Rust DSP библиотеку (rust_audio_engine.dll)
+.\native\rust_audio_engine\build_windows.ps1
+
+# 2. Установить зависимости workspace и сгенерировать Isar-схемы
+flutter pub get
+dart run build_runner build
+
+# 3. Запустить в debug или собрать release (DLL копируется CMake автоматически)
+flutter run -d windows
+flutter build windows --release
+```
+
+### Сборка под Android
+```powershell
+# 1. Собрать librust_audio_engine.so для arm64-v8a и armeabi-v7a
+.\native\rust_audio_engine\build_android.ps1
+
+# 2. Собрать релизный APK
+flutter pub get
+dart run build_runner build
+flutter build apk --release
+```
+
+---
+
+## План тестирования и запуск
+
+| Уровень | Что проверяется | Команда |
+|---|---|---|
+| **Rust Unit** | 11 темпов BPM (75–174 BPM, ±2 BPM), FFT-бин 1000 Гц, silence detector, Symphonia WAV decode | `cargo test --manifest-path native/rust_audio_engine/Cargo.toml` |
+| **Kernel & Stub Unit** | `EffectScope` LIFO, `provide`/`get`/`injectScoped`/`intercept`/`isolate`, транзакционный `mountProfile`, 0 утечек | `dart test kernel/test` и `dart test plugins/plugin_stub/test` |
+| **FFI & DSP Plugins** | C-ABI, BPM/FFT/silence через `dart:ffi`, `Isolate.run` WAV, 60 FPS пул C-буферов + освобождение памяти | `dart test plugins/dsp_engine/test` и `dart test plugins/dsp_visualizer/test` |
+| **Ad-Filter Unit (70+)** | `_filterAds` по 24+ реальных кейсов на Яндекс, YouTube Music, Spotify + локальный ID3v1 сканер | `dart test plugins/music_source_*/test` |
+| **Isar, Auth PKCE, Player, Cache, ZIP, Update, E2E** | Нативный Isar, `infiniteMix` (36 треков + горячий 4-й источник), RFC 7636 PKCE, `LoopbackOAuthServer`, оффлайн-плеер + Rust BPM, ZIP round-trip + Zip-Slip + шифрование токенов, `UpdateChecker`, сквозной E2E | `flutter test` |
+| **Golden FFT** | Детерминированный PCM → Rust `rustfft` → попиксельный эталон `CustomPainter` | `flutter test test/fft_visualizer_golden_test.dart` |

@@ -1,0 +1,19 @@
+name: opendeck_plugin_integration_lastfm
+description: Desktop Last.fm scrobbler integration plugin (`integration:lastfm_scrobbler`) using reactive PlayerService injection.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  crypto: ^3.0.8
+  http: ^1.7.0
+  opendeck_kernel: ^0.1.0
+  opendeck_music_source_api: ^0.1.0
+  opendeck_plugin_player_audio_service: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

@@ -1,0 +1,20 @@
+name: desktop
+plugins:
+  - id: dev:stub_probe
+    config:
+      probeLabel: desktop-probe
+      tickMs: 500
+  - id: music_source:yandex
+    config:
+      filterAds: true
+  - id: music_source:spotify
+  - id: music_source:youtube_music
+    config:
+      filterAds: true
+  - id: music_source:local_files
+  - id: dsp:bpm
+  - id: dsp:visualizer
+  - id: player:audio_service
+  - id: ui:theme_dark
+  - id: exporter:zip
+  - id: integration:lastfm_scrobbler

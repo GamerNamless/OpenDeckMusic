@@ -1,0 +1,496 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:opendeck_kernel/kernel.dart';
+import 'package:opendeck_music_source_api/music_source_api.dart';
+
+import 'pkce.dart';
+
+export 'pkce.dart';
+
+/// Spotify Web API source plugin.
+///
+/// Respects Section 10 DRM rules: never bypasses Spotify DRM; resolves playback
+/// legally to [PreviewStreamSource] or [ExternalConnectSource].
+class SpotifyMusicSource implements MusicSource {
+  SpotifyMusicSource({
+    required http.Client httpClient,
+    required TokenVault tokenVault,
+    this.filterAdsEnabled = true,
+    this.baseUrl = 'https://api.spotify.com/v1',
+    this.accountsBaseUrl = 'https://accounts.spotify.com',
+    this.clientId = 'opendeck-music-pkce-client',
+    this.defaultRedirectUri = 'http://127.0.0.1/callback',
+  }) : _http = httpClient,
+       _vault = tokenVault;
+
+  static const sourceKey = 'spotify';
+
+  final http.Client _http;
+  final TokenVault _vault;
+  final String baseUrl;
+  final String accountsBaseUrl;
+  final String clientId;
+  final String defaultRedirectUri;
+
+  @override
+  final bool filterAdsEnabled;
+
+  @override
+  String get id => sourceKey;
+
+  @override
+  String get displayName => 'Spotify';
+
+  @override
+  Set<PluginCapability> get capabilities => const {
+    PluginCapability.recommendations,
+    PluginCapability.likes,
+    PluginCapability.playlists,
+    PluginCapability.search,
+    PluginCapability.previewOnly,
+    PluginCapability.remoteControl,
+  };
+
+  @override
+  Future<bool> isAuthenticated() async {
+    final session = await _vault.readSession(id);
+    return session != null &&
+        session.accessToken.isNotEmpty &&
+        !session.isExpired;
+  }
+
+  @override
+  Future<void> authenticate(
+    AuthPresenter presenter, {
+    PkcePair? pkceOverride,
+  }) async {
+    final pkce = pkceOverride ?? PkcePair.generate();
+    final authorizeUri = Uri.parse('$accountsBaseUrl/authorize').replace(
+      queryParameters: <String, String>{
+        'response_type': 'code',
+        'client_id': clientId,
+        'redirect_uri': defaultRedirectUri,
+        'code_challenge_method': PkcePair.codeChallengeMethod,
+        'code_challenge': pkce.codeChallenge,
+        'state': pkce.state,
+        'scope':
+            'user-library-read user-library-modify playlist-read-private user-read-playback-state user-modify-playback-state',
+      },
+    );
+
+    final result = await presenter.presentAuth(
+      AuthRequest(
+        sourceId: id,
+        authorizationUrl: authorizeUri,
+        redirectUriPrefix: 'http://127.0.0.1',
+      ),
+    );
+    if (result == null) return;
+
+    if (result.manualToken != null && result.manualToken!.isNotEmpty) {
+      await _vault.saveSession(
+        id,
+        AuthSession(accessToken: result.manualToken!),
+      );
+      return;
+    }
+
+    final callbackUri = result.callbackUri;
+    if (callbackUri == null) {
+      throw StateError('Spotify OAuth PKCE flow returned no callback URI.');
+    }
+    final error = callbackUri.queryParameters['error'];
+    if (error != null && error.isNotEmpty) {
+      throw StateError('Spotify OAuth denied ($error).');
+    }
+
+    final returnedState = callbackUri.queryParameters['state'];
+    if (returnedState != pkce.state) {
+      throw StateError('Spotify OAuth PKCE state mismatch (CSRF check failed).');
+    }
+
+    final code = callbackUri.queryParameters['code'];
+    if (code == null || code.isEmpty) {
+      throw StateError('Spotify OAuth PKCE callback missing authorization code.');
+    }
+
+    final redirectUsed =
+        result.resolvedRedirectUri ??
+        callbackUri.replace(queryParameters: const <String, String>{}).toString();
+
+    await _exchangeAuthorizationCode(
+      code: code,
+      codeVerifier: pkce.codeVerifier,
+      redirectUri: redirectUsed,
+    );
+  }
+
+  Future<void> _exchangeAuthorizationCode({
+    required String code,
+    required String codeVerifier,
+    required String redirectUri,
+  }) async {
+    final tokenUri = Uri.parse('$accountsBaseUrl/api/token');
+    final response = await _http.post(
+      tokenUri,
+      headers: const <String, String>{
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'application/json',
+      },
+      body: <String, String>{
+        'grant_type': 'authorization_code',
+        'client_id': clientId,
+        'code': code,
+        'redirect_uri': redirectUri,
+        'code_verifier': codeVerifier,
+      },
+    );
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw http.ClientException(
+        'Spotify PKCE token exchange failed (${response.statusCode})',
+        tokenUri,
+      );
+    }
+
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    final accessToken = json['access_token'] as String?;
+    if (accessToken == null || accessToken.isEmpty) {
+      throw StateError('Spotify token response missing access_token.');
+    }
+
+    final expiresIn = (json['expires_in'] as num?)?.toInt();
+    final expiresAt = expiresIn != null
+        ? DateTime.now().toUtc().add(Duration(seconds: expiresIn))
+        : null;
+
+    await _vault.saveSession(
+      id,
+      AuthSession(
+        accessToken: accessToken,
+        refreshToken: json['refresh_token'] as String?,
+        expiresAt: expiresAt,
+      ),
+    );
+  }
+
+  /// Refreshes an expired PKCE session using `refresh_token` without `client_secret`.
+  Future<bool> refreshAccessToken() async {
+    final current = await _vault.readSession(id);
+    final refreshToken = current?.refreshToken;
+    if (refreshToken == null || refreshToken.isEmpty) {
+      return false;
+    }
+
+    final tokenUri = Uri.parse('$accountsBaseUrl/api/token');
+    final response = await _http.post(
+      tokenUri,
+      headers: const <String, String>{
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'application/json',
+      },
+      body: <String, String>{
+        'grant_type': 'refresh_token',
+        'client_id': clientId,
+        'refresh_token': refreshToken,
+      },
+    );
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return false;
+    }
+
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    final accessToken = json['access_token'] as String?;
+    if (accessToken == null || accessToken.isEmpty) {
+      return false;
+    }
+    final expiresIn = (json['expires_in'] as num?)?.toInt();
+
+    await _vault.saveSession(
+      id,
+      AuthSession(
+        accessToken: accessToken,
+        refreshToken: (json['refresh_token'] as String?) ?? refreshToken,
+        expiresAt: expiresIn != null
+            ? DateTime.now().toUtc().add(Duration(seconds: expiresIn))
+            : null,
+        accountId: current?.accountId,
+      ),
+    );
+    return true;
+  }
+
+  @override
+  Future<void> logout() => _vault.deleteSession(id);
+
+  @override
+  Stream<Track> getRecommendations() {
+    return _filterAds(_fetchRawRecommendations());
+  }
+
+  /// Exposes [_filterAds] for direct unit tests against Spotify Web API JSON.
+  Stream<Track> filterRawRecommendations(Stream<Map<String, dynamic>> raw) =>
+      _filterAds(raw);
+
+  Stream<Track> _filterAds(Stream<Map<String, dynamic>> raw) async* {
+    await for (final item in raw) {
+      final track = _mapAndFilterItem(item);
+      if (track != null) {
+        yield track;
+      }
+    }
+  }
+
+  Track? _mapAndFilterItem(Map<String, dynamic> raw) {
+    final trackMap = raw['track'] is Map<String, dynamic>
+        ? raw['track'] as Map<String, dynamic>
+        : raw;
+
+    if (filterAdsEnabled) {
+      final type = (trackMap['type'] as String?)?.toLowerCase();
+      if (type != 'track') {
+        return null;
+      }
+      if (trackMap['is_playable'] == false) {
+        return null;
+      }
+      final restrictions = trackMap['restrictions'];
+      if (restrictions is Map && restrictions['reason'] != null) {
+        return null;
+      }
+      if (trackMap['is_local'] == true) {
+        return null;
+      }
+    }
+
+    final trackId = (trackMap['id'] as String?)?.trim() ?? '';
+    final title = (trackMap['name'] as String?)?.trim() ?? '';
+    if (trackId.isEmpty || title.isEmpty) {
+      return null;
+    }
+
+    final artistsRaw = trackMap['artists'];
+    final artists = <String>[];
+    if (artistsRaw is List) {
+      for (final a in artistsRaw) {
+        if (a is Map && a['name'] is String) {
+          final name = (a['name'] as String).trim();
+          if (name.isNotEmpty) artists.add(name);
+        }
+      }
+    }
+    if (filterAdsEnabled && artists.isEmpty) {
+      return null;
+    }
+
+    final albumMap = trackMap['album'] as Map<String, dynamic>?;
+    final albumName = albumMap?['name'] as String?;
+    String? coverUrl;
+    final images = albumMap?['images'];
+    if (images is List && images.isNotEmpty && images.first is Map) {
+      coverUrl = (images.first as Map)['url'] as String?;
+    }
+
+    final previewUrlStr = trackMap['preview_url'] as String?;
+    final playbackSource =
+        previewUrlStr != null && previewUrlStr.isNotEmpty
+            ? PreviewStreamSource(Uri.parse(previewUrlStr))
+            : ExternalConnectSource('spotify:track:$trackId');
+
+    return Track(
+      sourceId: trackId,
+      source: id,
+      title: title,
+      artist: artists.isEmpty ? 'Unknown Artist' : artists.join(', '),
+      album: albumName,
+      coverUrl: coverUrl,
+      durationMs: (trackMap['duration_ms'] as num?)?.toInt(),
+      playbackSource: playbackSource,
+    );
+  }
+
+  Stream<Map<String, dynamic>> _fetchRawRecommendations() async* {
+    final json = await _getJson('/recommendations?limit=30&market=from_token');
+    final tracks = json['tracks'];
+    if (tracks is! List) return;
+    for (final item in tracks.whereType<Map<String, dynamic>>()) {
+      yield item;
+    }
+  }
+
+  @override
+  Stream<Track> getLiked() async* {
+    final json = await _getJson('/me/tracks?limit=50&market=from_token');
+    final items = json['items'];
+    if (items is! List) return;
+    await for (final track in _filterAds(
+      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+    )) {
+      yield track.copyWith(isLiked: true);
+    }
+  }
+
+  @override
+  Future<List<Playlist>> getUserPlaylists() async {
+    final json = await _getJson('/me/playlists?limit=50');
+    final items = json['items'];
+    if (items is! List) return const <Playlist>[];
+    return items.whereType<Map<String, dynamic>>().map((pl) {
+      String? cover;
+      final images = pl['images'];
+      if (images is List && images.isNotEmpty && images.first is Map) {
+        cover = (images.first as Map)['url'] as String?;
+      }
+      return Playlist(
+        id: (pl['id'] as String?) ?? '',
+        source: id,
+        name: (pl['name'] as String?) ?? 'Spotify Playlist',
+        description: pl['description'] as String?,
+        coverUrl: cover,
+      );
+    }).toList();
+  }
+
+  @override
+  Future<Playlist> getPlaylist(String playlistId) async {
+    final json = await _getJson('/playlists/$playlistId?market=from_token');
+    final items = json['tracks']?['items'] as List? ?? const [];
+    final tracks = await _filterAds(
+      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+    ).toList();
+    return Playlist(
+      id: playlistId,
+      source: id,
+      name: (json['name'] as String?) ?? 'Spotify Playlist',
+      description: json['description'] as String?,
+      tracks: tracks,
+    );
+  }
+
+  @override
+  Future<List<Track>> search(String query) async {
+    if (query.trim().isEmpty) return const <Track>[];
+    final encoded = Uri.encodeQueryComponent(query.trim());
+    final json = await _getJson(
+      '/search?q=$encoded&type=track&limit=25&market=from_token',
+    );
+    final items = json['tracks']?['items'] as List? ?? const [];
+    return _filterAds(
+      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+    ).toList();
+  }
+
+  @override
+  Future<Track> getTrack(String trackId) async {
+    final json = await _getJson('/tracks/$trackId?market=from_token');
+    final track = _mapAndFilterItem(json);
+    if (track == null) {
+      throw StateError('Spotify track "$trackId" is unavailable or filtered.');
+    }
+    return track;
+  }
+
+  @override
+  Future<void> toggleLike(String trackId, {required bool liked}) async {
+    final token = (await _vault.readSession(id))?.accessToken;
+    if (token == null || token.isEmpty) {
+      throw StateError('Spotify is not authenticated.');
+    }
+    final uri = Uri.parse('$baseUrl/me/tracks?ids=$trackId');
+    final headers = <String, String>{
+      'Authorization': 'Bearer $token',
+      'Accept': 'application/json',
+    };
+    final response = liked
+        ? await _http.put(uri, headers: headers)
+        : await _http.delete(uri, headers: headers);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw http.ClientException(
+        'Spotify API error (${response.statusCode})',
+        uri,
+      );
+    }
+  }
+
+  @override
+  Future<PlaybackSource> resolvePlayback(String trackId) async {
+    try {
+      final track = await getTrack(trackId);
+      return track.playbackSource ?? ExternalConnectSource('spotify:track:$trackId');
+    } catch (_) {
+      return ExternalConnectSource('spotify:track:$trackId');
+    }
+  }
+
+  Future<Map<String, dynamic>> _getJson(String path) async {
+    final token = (await _vault.readSession(id))?.accessToken;
+    if (token == null || token.isEmpty) {
+      throw StateError('Spotify is not authenticated.');
+    }
+    final uri = Uri.parse('$baseUrl$path');
+    final response = await _http.get(
+      uri,
+      headers: <String, String>{
+        'Authorization': 'Bearer $token',
+        'Accept': 'application/json',
+      },
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw http.ClientException(
+        'Spotify API error (${response.statusCode})',
+        uri,
+      );
+    }
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+}
+
+/// Plugin `music_source:spotify` mounting [SpotifyMusicSource].
+class SpotifyMusicSourcePlugin implements Plugin {
+  SpotifyMusicSourcePlugin({http.Client? httpClient})
+    : _injectedClient = httpClient;
+
+  static const pluginId = 'music_source:spotify';
+  static const serviceName = 'music_source:spotify';
+
+  final http.Client? _injectedClient;
+
+  @override
+  String get id => pluginId;
+
+  @override
+  String get version => '0.1.0';
+
+  @override
+  Future<void> apply(AppContext ctx) async {
+    final filterAds = ctx.configValue<bool>('filterAds', true)!;
+    final clientId = ctx.configValue<String>(
+      'clientId',
+      'opendeck-music-pkce-client',
+    )!;
+    final vault =
+        ctx.tryGet<TokenVault>(TokenVault.serviceName) ?? InMemoryTokenVault();
+    final ownsClient = _injectedClient == null;
+    final client = _injectedClient ?? http.Client();
+
+    ctx.effect(() {
+      if (ownsClient) {
+        ctx.onDispose(client.close);
+      }
+      ctx.provide<MusicSource>(
+        serviceName,
+        SpotifyMusicSource(
+          httpClient: client,
+          tokenVault: vault,
+          filterAdsEnabled: filterAds,
+          clientId: clientId,
+        ),
+      );
+    });
+  }
+
+  @override
+  Future<void> dispose() async {}
+}

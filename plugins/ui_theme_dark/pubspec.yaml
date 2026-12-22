@@ -1,0 +1,19 @@
+name: opendeck_plugin_ui_theme_dark
+description: Dark and AMOLED-dark UI theme plugin (`ui:theme_dark`) providing ThemeData and DesignTokens via AppContext.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  opendeck_kernel: ^0.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

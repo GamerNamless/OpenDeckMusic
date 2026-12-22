@@ -1,0 +1,46 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'app.dart';
+import 'core/logging/app_logger.dart';
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Route uncaught Flutter UI and platform isolate errors into the in-app log hub.
+  final previousFlutterError = FlutterError.onError;
+  FlutterError.onError = (FlutterErrorDetails details) {
+    AppLogHub.instance.error(
+      'Flutter',
+      details.exceptionAsString(),
+      stackTrace: details.stack,
+    );
+    previousFlutterError?.call(details);
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AppLogHub.instance.error(
+      'Runtime',
+      'Неперехваченная ошибка',
+      error: error,
+      stackTrace: stack,
+    );
+    return false;
+  };
+
+  AppLogHub.instance.info(
+    'App',
+    'Запуск OpenDeck Music (${defaultTargetPlatform.name})',
+  );
+
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.linux)) {
+    JustAudioMediaKit.ensureInitialized(windows: true, linux: true);
+    AppLogHub.instance.info('Audio', 'JustAudioMediaKit инициализирован (desktop)');
+  }
+
+  runApp(const ProviderScope(child: OpenDeckMusicApp()));
+}

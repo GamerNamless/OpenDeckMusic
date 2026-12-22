@@ -1,0 +1,18 @@
+name: mobile
+plugins:
+  - id: dev:stub_probe
+    config:
+      probeLabel: mobile-probe
+      tickMs: 500
+  - id: music_source:yandex
+    config:
+      filterAds: true
+  - id: music_source:spotify
+  - id: music_source:youtube_music
+    config:
+      filterAds: true
+  - id: dsp:bpm
+  - id: dsp:visualizer
+  - id: player:audio_service
+  - id: ui:theme_dark
+  - id: exporter:zip

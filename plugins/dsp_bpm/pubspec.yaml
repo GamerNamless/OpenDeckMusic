@@ -1,0 +1,16 @@
+name: opendeck_plugin_dsp_bpm
+description: BPM and silence detection plugin (`dsp:bpm`) powered by Pure-Rust Symphonia + RustFFT.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  opendeck_dsp_engine: ^0.1.0
+  opendeck_kernel: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

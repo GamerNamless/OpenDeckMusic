@@ -1,0 +1,18 @@
+name: opendeck_plugin_dsp_visualizer
+description: Real-time 60 FPS FFT visualizer DSP plugin (`dsp:visualizer`) with zero-alloc native buffer pooling.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  ffi: ^2.1.4
+  opendeck_dsp_engine: ^0.1.0
+  opendeck_kernel: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  opendeck_plugin_dsp_bpm: ^0.1.0
+  test: ^1.25.0

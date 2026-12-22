@@ -1,0 +1,17 @@
+name: opendeck_plugin_exporter_zip
+description: Cross-platform ZIP library exporter/importer plugin (`exporter:zip`) using JSON metadata and authenticated encryption for optional token backup.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  archive: ^4.7.1
+  crypto: ^3.0.8
+  opendeck_kernel: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0

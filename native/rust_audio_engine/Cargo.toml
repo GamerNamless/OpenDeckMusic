@@ -1,0 +1,28 @@
+[package]
+name = "rust_audio_engine"
+version = "0.1.0"
+edition = "2021"
+description = "OpenDeck Music native Pure-Rust DSP, Symphonia decoder, FFT, and BPM analysis engine."
+
+[lib]
+name = "rust_audio_engine"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+rustfft = "6.2"
+symphonia = { version = "0.5", default-features = false, features = [
+    "mp3",
+    "aac",
+    "flac",
+    "ogg",
+    "vorbis",
+    "wav",
+    "isomp4",
+    "pcm",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

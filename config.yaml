@@ -1,0 +1,27 @@
+# flutter_release_x (FRX) multi-platform release pipeline configuration
+pipeline:
+  name: OpenDeck Music Release Pipeline
+  pre_build:
+    - name: Build Rust Audio Engine (Release)
+      command: cargo build --release --manifest-path native/rust_audio_engine/Cargo.toml
+    - name: Generate Isar Schemas
+      command: dart run build_runner build
+  stages:
+    - name: Verify Static Analysis & Tests
+      command: flutter analyze && flutter test
+    - name: Build Windows Release
+      platform: windows
+      command: flutter build windows --release
+    - name: Build Android Release APK
+      platform: android
+      command: flutter build apk --release
+    - name: Build Linux Release
+      platform: linux
+      command: flutter build linux --release
+    - name: Build macOS Release
+      platform: macos
+      command: flutter build macos --release
+  distribution:
+    github:
+      enabled: true
+      repo: opendeck-music/opendeck-music

@@ -1,0 +1,17 @@
+name: opendeck_plugin_music_source_youtube
+description: YouTube Music source plugin (`music_source:youtube_music`) with heuristic ad/UGC/podcast filtering.
+version: 0.1.0
+publish_to: 'none'
+resolution: workspace
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  http: ^1.7.0
+  opendeck_kernel: ^0.1.0
+  opendeck_music_source_api: ^0.1.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.0
