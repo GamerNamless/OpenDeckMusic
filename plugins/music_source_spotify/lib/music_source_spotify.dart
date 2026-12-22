@@ -310,6 +310,30 @@ class SpotifyMusicSource implements MusicSource {
             ? PreviewStreamSource(Uri.parse(previewUrlStr))
             : ExternalConnectSource('spotify:track:$trackId');
 
+    final tags = <String>{};
+    int? year;
+    final releaseDate = albumMap?['release_date'] as String?;
+    if (releaseDate != null && releaseDate.length >= 4) {
+      year = int.tryParse(releaseDate.substring(0, 4));
+    }
+    final albumType = (albumMap?['album_type'] as String?)?.trim().toLowerCase();
+    if (albumType != null && albumType.isNotEmpty && albumType != 'album') {
+      tags.add(albumType);
+    }
+    final popularity = (trackMap['popularity'] as num?)?.toInt();
+    if (popularity != null && popularity >= 75) {
+      tags.add('хит');
+    }
+    final genresRaw = albumMap?['genres'] ?? trackMap['genres'];
+    if (genresRaw is List) {
+      for (final g in genresRaw.whereType<String>()) {
+        final clean = g.trim().toLowerCase();
+        if (clean.isNotEmpty) tags.add(clean);
+      }
+    }
+    final label = (albumMap?['label'] as String?)?.trim();
+    final explicit = trackMap['explicit'] == true;
+
     return Track(
       sourceId: trackId,
       source: id,
@@ -318,6 +342,10 @@ class SpotifyMusicSource implements MusicSource {
       album: albumName,
       coverUrl: coverUrl,
       durationMs: (trackMap['duration_ms'] as num?)?.toInt(),
+      tags: List<String>.unmodifiable(tags),
+      year: year,
+      explicit: explicit,
+      label: label?.isNotEmpty == true ? label : null,
       playbackSource: playbackSource,
     );
   }

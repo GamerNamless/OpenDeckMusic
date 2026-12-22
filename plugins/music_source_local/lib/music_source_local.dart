@@ -183,6 +183,21 @@ class LocalFilesMusicSource implements MusicSource {
       }
     }
 
+    final ext = dotIdx > 0 ? fileName.substring(dotIdx + 1).toLowerCase() : '';
+    final tags = <String>{
+      if (ext.isNotEmpty) ext,
+      if (id3?.genre != null && id3!.genre!.isNotEmpty)
+        id3.genre!.toLowerCase(),
+    };
+    final parentName = file.parent.uri.pathSegments
+        .where((s) => s.isNotEmpty)
+        .lastOrNull;
+    if (parentName != null &&
+        parentName.isNotEmpty &&
+        parentName.toLowerCase() != 'music') {
+      tags.add(parentName.toLowerCase());
+    }
+
     return Track(
       sourceId: absPath,
       source: id,
@@ -191,13 +206,57 @@ class LocalFilesMusicSource implements MusicSource {
       album: id3?.album,
       localPath: absPath,
       isLiked: _likedIds.contains(absPath),
+      tags: List<String>.unmodifiable(tags),
+      year: id3?.year,
       playbackSource: LocalFileSource(absPath),
     );
   }
 
-  static ({String title, String artist, String? album})? _tryReadId3v1(
-    File file,
-  ) {
+  static const Map<int, String> _id3Genres = <int, String>{
+    0: 'Blues',
+    1: 'Classic Rock',
+    2: 'Country',
+    3: 'Dance',
+    4: 'Disco',
+    5: 'Funk',
+    6: 'Grunge',
+    7: 'Hip-Hop',
+    8: 'Jazz',
+    9: 'Metal',
+    10: 'New Age',
+    11: 'Oldies',
+    13: 'Pop',
+    14: 'R&B',
+    15: 'Rap',
+    16: 'Reggae',
+    17: 'Rock',
+    18: 'Techno',
+    19: 'Industrial',
+    20: 'Alternative',
+    22: 'Death Metal',
+    24: 'Soundtrack',
+    26: 'Ambient',
+    27: 'Trip-Hop',
+    31: 'Trance',
+    32: 'Classical',
+    33: 'Instrumental',
+    35: 'House',
+    36: 'Game',
+    40: 'AlternRock',
+    43: 'Punk',
+    52: 'Electronic',
+    53: 'Pop-Folk',
+    54: 'Eurodance',
+    79: 'Hard Rock',
+    80: 'Folk',
+    127: 'Drum & Bass',
+    131: 'Indie',
+    137: 'Heavy Metal',
+    145: 'Post-Rock',
+  };
+
+  static ({String title, String artist, String? album, int? year, String? genre})?
+  _tryReadId3v1(File file) {
     try {
       final len = file.lengthSync();
       if (len < 128) return null;
@@ -219,11 +278,17 @@ class LocalFilesMusicSource implements MusicSource {
         final title = decodeField(3, 30);
         final artist = decodeField(33, 30);
         final album = decodeField(63, 30);
+        final yearStr = decodeField(93, 4);
+        final year = int.tryParse(yearStr);
+        final genreCode = bytes[127];
+        final genre = _id3Genres[genreCode];
         if (title.isEmpty && artist.isEmpty) return null;
         return (
           title: title,
           artist: artist,
           album: album.isEmpty ? null : album,
+          year: (year != null && year >= 1900 && year <= 2100) ? year : null,
+          genre: genre,
         );
       } finally {
         raf.closeSync();

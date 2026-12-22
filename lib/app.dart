@@ -26,13 +26,15 @@ class OpenDeckMusicApp extends ConsumerWidget {
         pluginService: themeService,
         appearance: appearance,
       ),
-      themeAnimationDuration: const Duration(milliseconds: 260),
+      themeAnimationDuration: Duration(
+        milliseconds: (260 * appearance.animationScale).round(),
+      ),
       themeAnimationCurve: Curves.easeOutCubic,
       builder: (context, child) {
         final mq = MediaQuery.of(context);
         return MediaQuery(
           data: mq.copyWith(
-            textScaler: TextScaler.linear(appearance.uiScale.textScale),
+            textScaler: TextScaler.linear(appearance.uiScaleFactor),
           ),
           child: child ?? const SizedBox.shrink(),
         );

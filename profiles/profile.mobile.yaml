@@ -16,3 +16,7 @@ plugins:
   - id: player:audio_service
   - id: ui:theme_dark
   - id: exporter:zip
+  - id: integration:streamer_overlay
+    config:
+      port: 43830
+      autoStart: false

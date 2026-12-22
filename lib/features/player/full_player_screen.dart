@@ -256,14 +256,41 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ],
       ),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+        child: Stack(
+          children: [
+            if (track != null)
+              Positioned(
+                top: 6,
+                right: 16,
+                child: Wrap(
+                  key: const Key('full-player-top-right-badges'),
+                  spacing: 6,
+                  runSpacing: 4,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    _HeaderBadge(
+                      label: track.source.toUpperCase(),
+                      accent: true,
+                    ),
+                    if (track.bpm != null && track.bpm! > 0)
+                      _HeaderBadge(label: '${track.bpm!.round()} BPM'),
+                    if (state.queue.length > 1)
+                      _HeaderBadge(
+                        label: '${state.currentIndex + 1} / ${state.queue.length}',
+                      ),
+                    if (track.year != null)
+                      _HeaderBadge(label: '${track.year}'),
+                  ],
+                ),
+              ),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 34, 20, 12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                   Hero(
                     tag: MiniPlayerBar.artworkHeroTag,
                     child: AnimatedScale(
@@ -413,28 +440,21 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       ],
                     ),
                   ),
-                  if (track != null) ...[
-                    const SizedBox(height: 8),
+                  if (track != null && track.effectiveTags.isNotEmpty) ...[
+                    const SizedBox(height: 6),
                     Wrap(
-                      spacing: 6,
+                      spacing: 5,
                       runSpacing: 4,
                       alignment: WrapAlignment.center,
                       children: [
-                        Chip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(track.source.toUpperCase()),
-                        ),
-                        if (track.bpm != null && track.bpm! > 0)
-                          Chip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text('${track.bpm!.round()} BPM'),
-                          ),
-                        if (state.queue.length > 1)
-                          Chip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(
-                              '${state.currentIndex + 1} / ${state.queue.length}',
-                            ),
+                        for (final tag in track.effectiveTags.take(4))
+                          Text(
+                            '#$tag',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.accent.withValues(alpha: 0.85),
+                                ),
                           ),
                       ],
                     ),
@@ -717,6 +737,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             ),
           ),
         ),
+          ],
+        ),
       ),
     ),
     ),
@@ -728,5 +750,39 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final mins = totalSecs ~/ 60;
     final secs = totalSecs % 60;
     return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+}
+
+class _HeaderBadge extends StatelessWidget {
+  const _HeaderBadge({required this.label, this.accent = false});
+
+  final String label;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: accent
+            ? tokens.accent.withValues(alpha: 0.14)
+            : tokens.surfaceElevated,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: accent
+              ? tokens.accent.withValues(alpha: 0.45)
+              : tokens.borderSubtle,
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: accent ? tokens.accent : tokens.textSecondary,
+        ),
+      ),
+    );
   }
 }

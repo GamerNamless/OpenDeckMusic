@@ -98,6 +98,11 @@ class Track {
     this.localPath,
     this.bpm,
     this.isLiked = false,
+    this.tags = const <String>[],
+    this.year,
+    this.explicit = false,
+    this.label,
+    this.bitrateKbps,
     this.playbackSource,
   });
 
@@ -111,10 +116,40 @@ class Track {
   final String? localPath;
   final double? bpm;
   final bool isLiked;
+  final List<String> tags;
+  final int? year;
+  final bool explicit;
+  final String? label;
+  final int? bitrateKbps;
   final PlaybackSource? playbackSource;
 
   /// Canonical cross-source composite key (`<source>:<sourceId>`).
   String get key => '$source:$sourceId';
+
+  /// Effective normalized tags combining explicit metadata tags with smart
+  /// auto-tags derived from BPM, release decade, explicit flag, and offline cache.
+  List<String> get effectiveTags {
+    final result = <String>{};
+    for (final raw in tags) {
+      final clean = raw.trim().toLowerCase();
+      if (clean.isNotEmpty) result.add(clean);
+    }
+    if (bpm != null && bpm! > 0) {
+      if (bpm! < 95) {
+        result.add('чилл');
+      } else if (bpm! <= 128) {
+        result.add('ритм');
+      } else {
+        result.add('драйв');
+      }
+    }
+    if (year != null && year! >= 1950 && year! <= 2100) {
+      result.add('${(year! ~/ 10) * 10}е');
+    }
+    if (explicit) result.add('explicit');
+    if (localPath != null && localPath!.isNotEmpty) result.add('оффлайн');
+    return List<String>.unmodifiable(result);
+  }
 
   Track copyWith({
     String? sourceId,
@@ -127,6 +162,11 @@ class Track {
     String? localPath,
     double? bpm,
     bool? isLiked,
+    List<String>? tags,
+    int? year,
+    bool? explicit,
+    String? label,
+    int? bitrateKbps,
     PlaybackSource? playbackSource,
   }) {
     return Track(
@@ -140,6 +180,11 @@ class Track {
       localPath: localPath ?? this.localPath,
       bpm: bpm ?? this.bpm,
       isLiked: isLiked ?? this.isLiked,
+      tags: tags ?? this.tags,
+      year: year ?? this.year,
+      explicit: explicit ?? this.explicit,
+      label: label ?? this.label,
+      bitrateKbps: bitrateKbps ?? this.bitrateKbps,
       playbackSource: playbackSource ?? this.playbackSource,
     );
   }
@@ -155,6 +200,11 @@ class Track {
     'localPath': localPath,
     'bpm': bpm,
     'isLiked': isLiked,
+    'tags': tags,
+    if (year != null) 'year': year,
+    if (explicit) 'explicit': explicit,
+    if (label != null) 'label': label,
+    if (bitrateKbps != null) 'bitrateKbps': bitrateKbps,
   };
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
@@ -168,6 +218,15 @@ class Track {
     localPath: json['localPath'] as String?,
     bpm: (json['bpm'] as num?)?.toDouble(),
     isLiked: (json['isLiked'] as bool?) ?? false,
+    tags: json['tags'] is List
+        ? List<String>.unmodifiable(
+            (json['tags'] as List).whereType<String>(),
+          )
+        : const <String>[],
+    year: (json['year'] as num?)?.toInt(),
+    explicit: (json['explicit'] as bool?) ?? false,
+    label: json['label'] as String?,
+    bitrateKbps: (json['bitrateKbps'] as num?)?.toInt(),
   );
 }
 

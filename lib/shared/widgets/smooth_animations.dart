@@ -19,9 +19,12 @@ class SmoothEntrance extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final animScale = context.tokens.animationScale;
+    if (animScale <= 0.01) return child;
+    final scaledMs = (duration.inMilliseconds * animScale).round().clamp(1, 1500);
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: duration,
+      duration: Duration(milliseconds: scaledMs),
       curve: curve,
       child: child,
       builder: (context, value, builtChild) {
@@ -70,6 +73,9 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final radius = widget.borderRadius == 12 ? tokens.cardRadius : widget.borderRadius;
+    final glow = tokens.glowIntensity;
+    final animScale = tokens.animationScale;
     final bg = widget.backgroundColor ??
         (widget.selected
             ? tokens.surfaceElevated
@@ -77,11 +83,13 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
             ? Color.lerp(tokens.surface, tokens.surfaceElevated, 0.72)!
             : tokens.surface);
     final borderColor = widget.selected
-        ? tokens.accent.withValues(alpha: 0.45)
+        ? tokens.accent.withValues(alpha: (0.45 * glow).clamp(0.15, 0.9))
         : _hovered
-        ? tokens.accent.withValues(alpha: 0.28)
+        ? tokens.accent.withValues(alpha: (0.28 * glow).clamp(0.1, 0.8))
         : tokens.borderSubtle;
-    final scale = _pressed
+    final scale = animScale <= 0.01
+        ? 1.0
+        : _pressed
         ? 0.992
         : _hovered
         ? widget.hoverScale
@@ -98,21 +106,24 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
       }),
       child: AnimatedScale(
         scale: scale,
-        duration: const Duration(milliseconds: 140),
+        duration: Duration(milliseconds: (140 * animScale).round()),
         curve: Curves.easeOutCubic,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 170),
+          duration: Duration(milliseconds: (170 * animScale).round()),
           curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             color: bg,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
+            borderRadius: BorderRadius.circular(radius),
             border: Border.all(color: borderColor, width: 1),
-            boxShadow: _hovered || widget.selected
+            boxShadow: (_hovered || widget.selected) && glow > 0.05
                 ? [
                     BoxShadow(
                       color: (widget.selected ? tokens.accent : Colors.black)
-                          .withValues(alpha: widget.selected ? 0.08 : 0.18),
-                      blurRadius: 12,
+                          .withValues(
+                            alpha: ((widget.selected ? 0.09 : 0.18) * glow)
+                                .clamp(0.0, 0.45),
+                          ),
+                      blurRadius: 12 * glow,
                       offset: const Offset(0, 4),
                     ),
                   ]
@@ -120,7 +131,7 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
           ),
           child: Material(
             color: Colors.transparent,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
+            borderRadius: BorderRadius.circular(radius),
             clipBehavior: Clip.antiAlias,
             child: widget.onTap != null
                 ? InkWell(
@@ -130,7 +141,7 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
                         setState(() => _pressed = h);
                       }
                     },
-                    borderRadius: BorderRadius.circular(widget.borderRadius),
+                    borderRadius: BorderRadius.circular(radius),
                     child: widget.padding != null
                         ? Padding(padding: widget.padding!, child: widget.child)
                         : widget.child,

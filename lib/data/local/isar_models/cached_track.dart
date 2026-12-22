@@ -27,6 +27,12 @@ class CachedTrack {
   @Index()
   double? bpm;
 
+  List<String> tags = const <String>[];
+  int? year;
+  bool explicit = false;
+  String? label;
+  int? bitrateKbps;
+
   late DateTime cachedAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -40,6 +46,11 @@ class CachedTrack {
     'localPath': localPath,
     'durationMs': durationMs,
     'bpm': bpm,
+    'tags': tags,
+    if (year != null) 'year': year,
+    if (explicit) 'explicit': explicit,
+    if (label != null) 'label': label,
+    if (bitrateKbps != null) 'bitrateKbps': bitrateKbps,
     'cachedAt': cachedAt.toUtc().toIso8601String(),
   };
 
@@ -57,6 +68,13 @@ class CachedTrack {
       ..localPath = json['localPath'] as String?
       ..durationMs = (json['durationMs'] as num?)?.toInt()
       ..bpm = (json['bpm'] as num?)?.toDouble()
+      ..tags = json['tags'] is List
+          ? List<String>.from((json['tags'] as List).whereType<String>())
+          : const <String>[]
+      ..year = (json['year'] as num?)?.toInt()
+      ..explicit = (json['explicit'] as bool?) ?? false
+      ..label = json['label'] as String?
+      ..bitrateKbps = (json['bitrateKbps'] as num?)?.toInt()
       ..cachedAt = json['cachedAt'] is String
           ? DateTime.parse(json['cachedAt'] as String)
           : json['cachedAt'] is int
@@ -76,6 +94,11 @@ class CachedTrack {
       ..localPath = track.localPath
       ..durationMs = track.durationMs
       ..bpm = track.bpm
+      ..tags = List<String>.from(track.tags)
+      ..year = track.year
+      ..explicit = track.explicit
+      ..label = track.label
+      ..bitrateKbps = track.bitrateKbps
       ..cachedAt = (cachedAt ?? DateTime.now()).toUtc();
   }
 
@@ -90,6 +113,11 @@ class CachedTrack {
     localPath: localPath,
     bpm: bpm,
     isLiked: isLiked,
+    tags: List<String>.unmodifiable(tags),
+    year: year,
+    explicit: explicit,
+    label: label,
+    bitrateKbps: bitrateKbps,
     playbackSource: localPath != null ? LocalFileSource(localPath!) : null,
   );
 }

@@ -3,18 +3,22 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/auth/auth_screen.dart';
+import '../../features/collections/collections_screen.dart';
 import '../../features/library/library_screen.dart';
 import '../../features/player/full_player_screen.dart';
 import '../../features/plugins/plugins_screen.dart';
 import '../../features/queue/queue_screen.dart';
 import '../../features/settings/settings_screen.dart';
+import '../../features/streamer/streamer_screen.dart';
 import '../../features/wave/wave_screen.dart';
 import '../../shared/widgets/app_shell.dart';
 
 abstract final class AppRoutes {
   static const wave = '/wave';
+  static const collections = '/collections';
   static const library = '/library';
   static const queue = '/queue';
+  static const streamer = '/streamer';
   static const plugins = '/plugins';
   static const settings = '/settings';
   static const player = '/player';
@@ -44,6 +48,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: AppRoutes.collections,
+                name: 'collections',
+                builder: (context, state) => const CollectionsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: AppRoutes.library,
                 name: 'library',
                 builder: (context, state) => const LibraryScreen(),
@@ -56,6 +69,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 path: AppRoutes.queue,
                 name: 'queue',
                 builder: (context, state) => const QueueScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.streamer,
+                name: 'streamer',
+                builder: (context, state) => const StreamerScreen(),
               ),
             ],
           ),

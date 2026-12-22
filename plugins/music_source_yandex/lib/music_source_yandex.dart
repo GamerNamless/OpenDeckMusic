@@ -185,13 +185,73 @@ class YandexMusicSource implements MusicSource {
 
     String? albumTitle;
     String? coverUrl;
+    int? year;
+    String? label;
+    final tags = <String>{};
+
     final albumsRaw = trackMap['albums'];
     if (albumsRaw is List && albumsRaw.isNotEmpty && albumsRaw.first is Map) {
       final firstAlbum = albumsRaw.first as Map;
       albumTitle = firstAlbum['title'] as String?;
       coverUrl = _normalizeCoverUri(firstAlbum['coverUri'] as String?);
+      year = (firstAlbum['year'] as num?)?.toInt();
+      final genre = (firstAlbum['genre'] as String?)?.trim();
+      if (genre != null && genre.isNotEmpty) {
+        tags.add(genre.toLowerCase());
+      }
+      final metaType = (firstAlbum['type'] as String?)?.trim();
+      if (metaType != null &&
+          metaType.isNotEmpty &&
+          metaType != 'music' &&
+          metaType != 'album') {
+        tags.add(metaType.toLowerCase());
+      }
+      final labelsRaw = firstAlbum['labels'];
+      if (labelsRaw is List && labelsRaw.isNotEmpty) {
+        final firstLabel = labelsRaw.first;
+        if (firstLabel is Map && firstLabel['name'] is String) {
+          label = (firstLabel['name'] as String).trim();
+        } else if (firstLabel is String && firstLabel.trim().isNotEmpty) {
+          label = firstLabel.trim();
+        }
+      }
     }
     coverUrl ??= _normalizeCoverUri(trackMap['coverUri'] as String?);
+
+    // Additional rich metadata from Yandex track payload
+    if (artistsRaw is List) {
+      for (final artist in artistsRaw) {
+        if (artist is Map && artist['genres'] is List) {
+          for (final g in (artist['genres'] as List).whereType<String>()) {
+            final clean = g.trim().toLowerCase();
+            if (clean.isNotEmpty) tags.add(clean);
+          }
+        }
+      }
+    }
+    final major = trackMap['major'];
+    if ((label == null || label.isEmpty) &&
+        major is Map &&
+        major['name'] is String) {
+      final majorName = (major['name'] as String).trim();
+      if (majorName.isNotEmpty) label = majorName;
+    }
+    final contentWarning =
+        (trackMap['contentWarning'] as String?)?.toLowerCase() ?? '';
+    final disclaimers = trackMap['disclaimers'];
+    final explicit =
+        contentWarning == 'explicit' ||
+        (disclaimers is List &&
+            disclaimers.any(
+              (d) => d.toString().toLowerCase().contains('explicit'),
+            ));
+    final versionTag = (trackMap['version'] as String?)?.trim();
+    if (versionTag != null && versionTag.isNotEmpty) {
+      final lower = versionTag.toLowerCase();
+      if (lower.contains('remix')) tags.add('remix');
+      if (lower.contains('live')) tags.add('live');
+      if (lower.contains('acoustic')) tags.add('acoustic');
+    }
 
     return Track(
       sourceId: trackId,
@@ -201,6 +261,10 @@ class YandexMusicSource implements MusicSource {
       album: albumTitle,
       coverUrl: coverUrl,
       durationMs: durationMs,
+      tags: List<String>.unmodifiable(tags),
+      year: year,
+      explicit: explicit,
+      label: label,
     );
   }
 

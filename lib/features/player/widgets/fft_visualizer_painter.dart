@@ -12,12 +12,14 @@ class FftVisualizerPainter extends CustomPainter {
     required this.primaryColor,
     required this.secondaryColor,
     required this.trackColor,
+    this.style = FftVisualizerStyle.bars,
   });
 
   final List<double> bands;
   final Color primaryColor;
   final Color secondaryColor;
   final Color trackColor;
+  final FftVisualizerStyle style;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -71,7 +73,48 @@ class FftVisualizerPainter extends CustomPainter {
       final barHeight = minBarHeight + (maxBarHeight - minBarHeight) * value;
       final radius = Radius.circular(barWidth * 0.5);
 
-      // Subtle background guide bar.
+      if (style == FftVisualizerStyle.mirror) {
+        final centerY = size.height * 0.5;
+        final halfH = barHeight * 0.48;
+        final mirrorRect = Rect.fromLTWH(
+          left,
+          centerY - halfH,
+          barWidth,
+          halfH * 2,
+        );
+        final barPaint = Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              barColor,
+              barColor.withValues(alpha: 0.55),
+              barColor,
+            ],
+          ).createShader(mirrorRect);
+        canvas.drawRRect(RRect.fromRectAndRadius(mirrorRect, radius), barPaint);
+        continue;
+      }
+
+      if (style == FftVisualizerStyle.dots) {
+        final dotY = baselineY - barHeight;
+        canvas.drawLine(
+          Offset(left + barWidth / 2, baselineY),
+          Offset(left + barWidth / 2, dotY + barWidth),
+          Paint()
+            ..color = barColor.withValues(alpha: 0.25)
+            ..strokeWidth = math.max(1.5, barWidth * 0.35)
+            ..strokeCap = StrokeCap.round,
+        );
+        canvas.drawCircle(
+          Offset(left + barWidth / 2, dotY),
+          math.max(2.2, barWidth * 0.52),
+          Paint()..color = barColor,
+        );
+        continue;
+      }
+
+      // Default classic bars (pixel-identical to golden test)
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(
@@ -111,6 +154,7 @@ class FftVisualizerPainter extends CustomPainter {
     if (oldDelegate.primaryColor != primaryColor ||
         oldDelegate.secondaryColor != secondaryColor ||
         oldDelegate.trackColor != trackColor ||
+        oldDelegate.style != style ||
         oldDelegate.bands.length != bands.length) {
       return true;
     }
@@ -147,6 +191,7 @@ class FftVisualizerWidget extends StatelessWidget {
             primaryColor: tokens.accent,
             secondaryColor: tokens.accentSecondary,
             trackColor: tokens.borderSubtle,
+            style: tokens.fftStyle,
           ),
         ),
       ),

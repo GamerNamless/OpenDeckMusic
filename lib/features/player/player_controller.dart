@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opendeck_dsp_engine/audio_engine.dart';
 import 'package:opendeck_kernel/kernel.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
+import 'package:opendeck_plugin_integration_streamer_overlay/integration_streamer_overlay.dart';
 import 'package:opendeck_plugin_player_audio_service/player_audio_service.dart';
 
 import '../../core/di/database_provider.dart';
@@ -133,6 +134,9 @@ class PlayerController extends Notifier<PlayerUiState> {
   Timer? _fftTimer;
   Timer? _sleepTimer;
   int _playRequestId = 0;
+  DateTime? _lastOverlayPushAt;
+  String? _lastOverlayTrackKey;
+  bool? _lastOverlayPlaying;
   double _lastNonZeroVolume = 1.0;
   double _phaseSeconds = 0.0;
   final math.Random _rng = math.Random();
@@ -183,6 +187,8 @@ class PlayerController extends Notifier<PlayerUiState> {
           snapshot.status != PlaybackStatus.error,
     );
 
+    _pushToStreamerOverlay();
+
     if (snapshot.errorMessage != null &&
         snapshot.errorMessage != state.errorMessage) {
       ref.read(appLogHubProvider).error('Player', snapshot.errorMessage!);
@@ -209,6 +215,33 @@ class PlayerController extends Notifier<PlayerUiState> {
         unawaited(skipNext());
       }
     }
+  }
+
+  void _pushToStreamerOverlay({bool force = false}) {
+    final ctx = ref.read(kernelProvider).value?.context;
+    final overlay = ctx?.tryGet<StreamerOverlayService>(
+      StreamerOverlayService.serviceName,
+    );
+    if (overlay == null) return;
+
+    final track = state.currentTrack;
+    final now = DateTime.now();
+    final trackChanged = track?.key != _lastOverlayTrackKey;
+    final playChanged = state.isPlaying != _lastOverlayPlaying;
+    final elapsedOk = _lastOverlayPushAt == null ||
+        now.difference(_lastOverlayPushAt!).inMilliseconds >= 900;
+
+    if (!force && !trackChanged && !playChanged && !elapsedOk) return;
+    _lastOverlayTrackKey = track?.key;
+    _lastOverlayPlaying = state.isPlaying;
+    _lastOverlayPushAt = now;
+
+    overlay.updatePlayback(
+      track: track,
+      isPlaying: state.isPlaying,
+      position: state.position,
+      duration: state.duration,
+    );
   }
 
   Future<AppContext?> _ensureContext() async {

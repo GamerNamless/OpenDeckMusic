@@ -1,31 +1,29 @@
-Папка Push — отправка OpenDeck Music в публичный репозиторий GitHub
+Папка Push — интерактивная отправка OpenDeck Music на GitHub
 ======================================================================
 
 Настроено под аккаунт GitHub: GamerNamless
 Целевой репозиторий:          https://github.com/GamerNamless/OpenDeckMusic (public)
 
 Файлы в этой папке:
-1. Push_To_GitHub.bat
-   Двойной клик -> проверяет авторизацию gh, прогоняет проверку безопасности
-   (блокирует секреты, бэкапы ZIP, Rust target/ и файлы > 50 МБ), при первом
-   запуске автоматически создаёт ПУБЛИЧНЫЙ репозиторий GamerNamless/OpenDeckMusic
-   и пушит весь исходный код в ветку main.
+1. Push_To_GitHub.bat / Publish_Release_To_GitHub.bat
+   Двойной клик открывает удобное интерактивное меню выбора:
+     [1] Только отправить код в main (без релиза)
+     [2] Мини-обновление / Patch (авто-поднятие 1.5.0 -> 1.5.1 + GitHub Release)
+     [3] Минорный релиз / Minor  (авто-поднятие 1.5.0 -> 1.6.0 + GitHub Release)
+     [4] Крупный релиз / Major   (авто-поднятие 1.5.0 -> 2.0.0 + GitHub Release)
+     [5] Пре-релиз / Бета        (Pre-release тег vX.Y.Z-beta.1)
+     [6] Указать тег вручную
 
-2. Publish_Release_To_GitHub.bat
-   Двойной клик -> пушит код и дополнительно публикует GitHub Release (например v1.5.0)
-   с прикреплённым портативным архивом из Release\installers\OpenDeckMusic-1.5.0-Windows-x64-Portable.zip,
-   чтобы встроенная проверка обновлений в Настройках видела актуальный релиз.
+   Перед публикацией релиза скрипт автоматически обновляет версию в
+   pubspec.yaml, update_checker.dart и install_helper.ps1, предлагает
+   пересобрать свежий Windows Portable ZIP и прикрепляет его к релизу.
 
-3. push_config.json
-   Конфиг с именем владельца (owner), названием репозитория (repo),
-   видимостью (public), веткой (main) и флагом runChecksBeforePush.
-
-4. push_to_github.ps1
-   Основной PowerShell-скрипт. Поддерживает флаги:
-   -DryRun          — пробный прогон без создания репозитория и отправки
+2. push_to_github.ps1
+   Основной PowerShell-скрипт. Поддерживает флаги для автоматизации:
+   -Interactive     — открыть интерактивное меню выбора типа релиза
+   -ReleaseType     — code | mini | minor | major | beta | custom
+   -PreRelease      — пометить релиз на GitHub как бета (pre-release)
+   -RebuildZip      — автоматически пересобрать Release ZIP перед публикацией
+   -ReleaseNotes    — описание изменений релиза
+   -DryRun          — пробный прогон без отправки
    -RunChecks       — запустить flutter analyze перед отправкой
-   -CommitMessage   — своё сообщение коммита
-   -PublishRelease  — также выгрузить ZIP-релиз в GitHub Releases
-
-5. logs\
-   Логи каждого запуска пуша (исключены из Git через .gitignore).

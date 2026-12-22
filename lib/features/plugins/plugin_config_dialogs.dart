@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/di/kernel_provider.dart';
+import '../../core/router/app_router.dart';
 
 /// Shared configuration dialogs for configurable built-in plugins, reusable
 /// from both `PluginsScreen` and `SettingsScreen`.
@@ -138,6 +140,11 @@ Future<void> openPluginConfigDialog(
           .read(kernelProvider.notifier)
           .setSourceAdFilter(plugin.id, filterAds: saved);
     }
+    return;
+  }
+
+  if (plugin.id == 'integration:streamer_overlay') {
+    context.go(AppRoutes.streamer);
     return;
   }
 

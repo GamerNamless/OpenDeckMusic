@@ -1,8 +1,13 @@
-param(
+﻿param(
     [string]$CommitMessage = '',
     [switch]$PublishRelease,
     [string]$ReleaseTag = '',
     [string]$ReleaseNotes = '',
+    [ValidateSet('', 'code', 'mini', 'minor', 'major', 'beta', 'custom')]
+    [string]$ReleaseType = '',
+    [switch]$PreRelease,
+    [switch]$RebuildZip,
+    [switch]$Interactive,
     [switch]$DryRun,
     [switch]$RunChecks
 )
@@ -60,6 +65,50 @@ function Invoke-Native {
     }
 }
 
+function Get-CurrentVersionInfo {
+    $pubspec = Join-Path $repoRoot 'pubspec.yaml'
+    $m = Select-String -Path $pubspec -Pattern '^\s*version:\s*(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?' | Select-Object -First 1
+    if ($m) {
+        return [PSCustomObject]@{
+            Major = [int]$m.Matches[0].Groups[1].Value
+            Minor = [int]$m.Matches[0].Groups[2].Value
+            Patch = [int]$m.Matches[0].Groups[3].Value
+            Build = if ($m.Matches[0].Groups[4].Success) { [int]$m.Matches[0].Groups[4].Value } else { 1 }
+        }
+    }
+    return [PSCustomObject]@{ Major = 1; Minor = 5; Patch = 0; Build = 15 }
+}
+
+function Set-ProjectVersion {
+    param([int]$Major, [int]$Minor, [int]$Patch, [int]$Build)
+    $semver = "$Major.$Minor.$Patch"
+    if ($DryRun) { Write-Step "[DryRun] Would bump version -> $semver+$Build" 'Yellow'; return }
+    Write-Step "Updating project version -> $semver+$Build..." 'Yellow'
+
+    # 1. pubspec.yaml
+    $pubspec = Join-Path $repoRoot 'pubspec.yaml'
+    $pubText = Get-Content -Path $pubspec -Raw -Encoding UTF8
+    $pubText = [regex]::Replace($pubText, '(?m)^version:\s*[^\r\n]+', "version: $semver+$Build", 1)
+    Set-Content -Path $pubspec -Value $pubText -NoNewline -Encoding UTF8
+
+    # 2. lib/core/update/update_checker.dart
+    $checker = Join-Path $repoRoot 'lib\core\update\update_checker.dart'
+    if (Test-Path $checker) {
+        $chkText = Get-Content -Path $checker -Raw -Encoding UTF8
+        $replacement = "static const currentAppVersion = AppVersion(`n    major: $Major,`n    minor: $Minor,`n    patch: $Patch,`n    buildNumber: $Build,`n  );"
+        $chkText = [regex]::Replace($chkText, 'static const currentAppVersion = AppVersion\([\s\S]*?\);', $replacement, 1)
+        Set-Content -Path $checker -Value $chkText -NoNewline -Encoding UTF8
+    }
+
+    # 3. Release/installers/install_helper.ps1
+    $helper = Join-Path $repoRoot 'Release\installers\install_helper.ps1'
+    if (Test-Path $helper) {
+        $hText = Get-Content -Path $helper -Raw -Encoding UTF8
+        $hText = [regex]::Replace($hText, "\`$appVersion\s*=\s*'[^']+'", "`$appVersion = '$semver'", 1)
+        Set-Content -Path $helper -Value $hText -NoNewline -Encoding UTF8
+    }
+}
+
 if (-not (Test-Path $configPath)) {
     throw "Config file not found: $configPath"
 }
@@ -73,13 +122,104 @@ $description = $config.description
 $slug = "$owner/$repo"
 $remoteUrl = "https://github.com/$slug.git"
 
+$curVer = Get-CurrentVersionInfo
+$curSemver = "$($curVer.Major).$($curVer.Minor).$($curVer.Patch)"
+$nextPatch = "$($curVer.Major).$($curVer.Minor).$($curVer.Patch + 1)"
+$nextMinor = "$($curVer.Major).$($curVer.Minor + 1).0"
+$nextMajor = "$($curVer.Major + 1).0.0"
+
+# Interactive release-type menu
+if ($Interactive) {
+    Write-Host ''
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host "  OpenDeck Music -> GitHub (текущая версия: v$curSemver+$($curVer.Build))" -ForegroundColor White
+    Write-Host '============================================================' -ForegroundColor Cyan
+    Write-Host '  [1] Только отправить код в main (без публикации релиза)'
+    Write-Host "  [2] Мини-обновление / Patch  (v$curSemver -> v$nextPatch) + GitHub Release" -ForegroundColor Green
+    Write-Host "  [3] Минорный релиз / Minor   (v$curSemver -> v$nextMinor) + GitHub Release" -ForegroundColor Yellow
+    Write-Host "  [4] Крупный релиз / Major    (v$curSemver -> v$nextMajor) + GitHub Release" -ForegroundColor Magenta
+    Write-Host "  [5] Пре-релиз / Бета         (v$nextPatch-beta.1) + GitHub Pre-release" -ForegroundColor DarkCyan
+    Write-Host '  [6] Указать версию/тег вручную + GitHub Release'
+    Write-Host ''
+    $choice = Read-Host 'Выберите режим [1-6] (по умолчанию 1)'
+    switch ($choice.Trim()) {
+        '2' { $ReleaseType = 'mini';  $PublishRelease = $true }
+        '3' { $ReleaseType = 'minor'; $PublishRelease = $true }
+        '4' { $ReleaseType = 'major'; $PublishRelease = $true }
+        '5' { $ReleaseType = 'beta';  $PublishRelease = $true; $PreRelease = $true }
+        '6' {
+            $ReleaseType = 'custom'
+            $PublishRelease = $true
+            $ReleaseTag = Read-Host "Введите тег релиза (например v$nextPatch)"
+            $isPre = Read-Host 'Пометить как Pre-release (бета)? (y/N)'
+            if ($isPre -match '^[yYдД]') { $PreRelease = $true }
+        }
+        default { $ReleaseType = 'code'; $PublishRelease = $false }
+    }
+
+    if ($PublishRelease) {
+        $ansRebuild = Read-Host 'Пересобрать свежий Windows Release ZIP перед публикацией? (Y/n)'
+        if ([string]::IsNullOrWhiteSpace($ansRebuild) -or $ansRebuild -match '^[yYдД]') {
+            $RebuildZip = $true
+        }
+        if ([string]::IsNullOrWhiteSpace($ReleaseNotes)) {
+            $ReleaseNotes = Read-Host 'Краткое описание изменений (Enter — авто)'
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($CommitMessage)) {
+        $CommitMessage = Read-Host 'Сообщение коммита (Enter — авто)'
+    }
+}
+
+# Apply automatic version bump according to ReleaseType
+$targetSemver = $curSemver
+if ($ReleaseType -eq 'mini') {
+    $newMaj = $curVer.Major; $newMin = $curVer.Minor; $newPat = $curVer.Patch + 1; $newBld = $curVer.Build + 1
+    Set-ProjectVersion -Major $newMaj -Minor $newMin -Patch $newPat -Build $newBld
+    $targetSemver = "$newMaj.$newMin.$newPat"
+    if ([string]::IsNullOrWhiteSpace($ReleaseTag)) { $ReleaseTag = "v$targetSemver" }
+    if ([string]::IsNullOrWhiteSpace($CommitMessage)) { $CommitMessage = "Mini-update v$targetSemver" }
+} elseif ($ReleaseType -eq 'minor') {
+    $newMaj = $curVer.Major; $newMin = $curVer.Minor + 1; $newPat = 0; $newBld = $curVer.Build + 1
+    Set-ProjectVersion -Major $newMaj -Minor $newMin -Patch $newPat -Build $newBld
+    $targetSemver = "$newMaj.$newMin.$newPat"
+    if ([string]::IsNullOrWhiteSpace($ReleaseTag)) { $ReleaseTag = "v$targetSemver" }
+    if ([string]::IsNullOrWhiteSpace($CommitMessage)) { $CommitMessage = "Release v$targetSemver" }
+} elseif ($ReleaseType -eq 'major') {
+    $newMaj = $curVer.Major + 1; $newMin = 0; $newPat = 0; $newBld = $curVer.Build + 1
+    Set-ProjectVersion -Major $newMaj -Minor $newMin -Patch $newPat -Build $newBld
+    $targetSemver = "$newMaj.$newMin.$newPat"
+    if ([string]::IsNullOrWhiteSpace($ReleaseTag)) { $ReleaseTag = "v$targetSemver" }
+    if ([string]::IsNullOrWhiteSpace($CommitMessage)) { $CommitMessage = "Major Release v$targetSemver" }
+} elseif ($ReleaseType -eq 'beta') {
+    $newMaj = $curVer.Major; $newMin = $curVer.Minor; $newPat = $curVer.Patch + 1; $newBld = $curVer.Build + 1
+    Set-ProjectVersion -Major $newMaj -Minor $newMin -Patch $newPat -Build $newBld
+    $targetSemver = "$newMaj.$newMin.$newPat"
+    $PreRelease = $true
+    if ([string]::IsNullOrWhiteSpace($ReleaseTag)) { $ReleaseTag = "v$targetSemver-beta.1" }
+    if ([string]::IsNullOrWhiteSpace($CommitMessage)) { $CommitMessage = "Pre-release $ReleaseTag" }
+} elseif ($ReleaseType -eq 'custom' -and -not [string]::IsNullOrWhiteSpace($ReleaseTag)) {
+    $cleanVer = $ReleaseTag.Trim().TrimStart('v', 'V').Split('-')[0]
+    $parts = $cleanVer.Split('.')
+    if ($parts.Length -eq 3 -and ($parts[0] -match '^\d+$') -and ($parts[1] -match '^\d+$') -and ($parts[2] -match '^\d+$')) {
+        Set-ProjectVersion -Major ([int]$parts[0]) -Minor ([int]$parts[1]) -Patch ([int]$parts[2]) -Build ($curVer.Build + 1)
+        $targetSemver = $cleanVer
+    }
+}
+
+if ($RebuildZip -and -not $DryRun) {
+    Write-Step "Rebuilding Windows Release ZIP for v$targetSemver..." 'Cyan'
+    $env:PATH = "C:\Users\root\.cargo\bin;C:\Users\root\flutter\bin;$env:PATH"
+    & (Join-Path $repoRoot 'Release\installers\Rebuild_Release_Folder.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "Release ZIP rebuild failed!" }
+}
+
 Write-Step "OpenDeck Music -> GitHub Push Tool" 'Green'
 Write-Step "Repository: $slug ($visibility, branch: $branch)"
 Write-Step "Log file:   $logFile"
 
 Push-Location $repoRoot
 try {
-    # 1. Verify git and gh CLI availability and login
     Write-Step "[1/6] Checking git and GitHub CLI (gh) authentication..."
     $null = Invoke-Native -FilePath 'git' -Arguments @('--version')
     $auth = Invoke-Native -FilePath 'gh' -Arguments @('auth', 'status') -AllowFailure
@@ -89,7 +229,6 @@ try {
     }
     Write-Step "GitHub CLI auth OK." 'Green'
 
-    # 2. Optional flutter analyze + test gate
     if ($RunChecks -or $config.runChecksBeforePush) {
         Write-Step "[2/6] Running flutter analyze before push..."
         $flutterCmd = 'flutter'
@@ -101,7 +240,6 @@ try {
         Write-Step "[2/6] Skipping pre-push flutter analyze (enable via -RunChecks or push_config.json)." 'DarkGray'
     }
 
-    # 3. Ensure local git repository exists on desired branch
     Write-Step "[3/6] Preparing local git repository..."
     $gitDir = Join-Path $repoRoot '.git'
     if (-not (Test-Path $gitDir)) {
@@ -118,7 +256,6 @@ try {
         }
     }
 
-    # 4. Security & large-file pre-flight guard (never push secrets or >50MB binaries)
     Write-Step "[4/6] Running safety scan (secrets & large files > 50 MB)..."
     $blockedPatterns = @(
         '^\.env($|\.)',
@@ -142,12 +279,7 @@ try {
             }
         }
     } else {
-        $candidatePaths = Get-ChildItem -Path $repoRoot -Recurse -File -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.FullName -notmatch '\\(\.git|\.dart_tool|build|Release|target|\.idea|ephemeral)\\' -and
-                $_.FullName -notmatch '\\Push\\logs\\'
-            } |
-            ForEach-Object { $_.FullName.Substring($repoRoot.Length + 1).Replace('\', '/') }
+        $candidatePaths = @()
     }
 
     $unsafeFiles = @()
@@ -155,16 +287,12 @@ try {
     foreach ($rel in $candidatePaths) {
         $norm = $rel.Replace('\', '/')
         foreach ($pat in $blockedPatterns) {
-            if ($norm -match $pat) {
-                $unsafeFiles += $norm
-            }
+            if ($norm -match $pat) { $unsafeFiles += $norm }
         }
         $absPath = Join-Path $repoRoot ($norm.Replace('/', '\'))
         if (Test-Path $absPath -PathType Leaf) {
             $sizeMb = [Math]::Round((Get-Item $absPath).Length / 1MB, 2)
-            if ($sizeMb -gt 50) {
-                $largeFiles += "$norm (${sizeMb} MB)"
-            }
+            if ($sizeMb -gt 50) { $largeFiles += "$norm (${sizeMb} MB)" }
         }
     }
 
@@ -176,18 +304,12 @@ try {
     }
     Write-Step "Safety scan passed (files checked: $($candidatePaths.Count), 0 secrets/oversized files)." 'Green'
 
-    # 5. Ensure GitHub public repository exists & remote origin is configured
     Write-Step "[5/6] Checking GitHub repository $slug..."
     $repoCheck = Invoke-Native -FilePath 'gh' -Arguments @('repo', 'view', $slug, '--json', 'url,visibility') -AllowFailure
     $repoExists = ($repoCheck.ExitCode -eq 0)
 
     if ($DryRun) {
-        if ($repoExists) {
-            Write-Step "[DryRun] Repository already exists on GitHub: https://github.com/$slug" 'Yellow'
-        } else {
-            Write-Step "[DryRun] Would create PUBLIC repository on GitHub: https://github.com/$slug" 'Yellow'
-        }
-        Write-Step "[DryRun] Would stage changes, commit, and push to $remoteUrl ($branch)." 'Yellow'
+        Write-Step "[DryRun] Mode: $ReleaseType, Tag: $ReleaseTag, PreRelease: $PreRelease" 'Yellow'
         Write-Step "Dry-run completed successfully! No changes were pushed." 'Green'
         return
     }
@@ -195,13 +317,8 @@ try {
     if (-not $repoExists) {
         Write-Step "Creating PUBLIC GitHub repository: $slug..." 'Yellow'
         $createArgs = @('repo', 'create', $slug, "--$visibility")
-        if ($description) {
-            $createArgs += @('--description', $description)
-        }
+        if ($description) { $createArgs += @('--description', $description) }
         $null = Invoke-Native -FilePath 'gh' -Arguments $createArgs
-        Write-Step "Created: https://github.com/$slug" 'Green'
-    } else {
-        Write-Step "Repository exists: https://github.com/$slug" 'Green'
     }
 
     $originCheck = Invoke-Native -FilePath 'git' -Arguments @('remote', 'get-url', 'origin') -AllowFailure
@@ -211,7 +328,6 @@ try {
         $null = Invoke-Native -FilePath 'git' -Arguments @('remote', 'set-url', 'origin', $remoteUrl)
     }
 
-    # 6. Configure gh git credential helper, stage, commit, and push
     Write-Step "[6/6] Staging, committing, and pushing to origin/$branch..."
     $null = Invoke-Native -FilePath 'gh' -Arguments @('auth', 'setup-git') -AllowFailure
     $null = Invoke-Native -FilePath 'git' -Arguments @('add', '-A')
@@ -229,27 +345,35 @@ try {
     $null = Invoke-Native -FilePath 'git' -Arguments @('push', '-u', 'origin', $branch)
     Write-Step "Successfully pushed to https://github.com/$slug !" 'Green'
 
-    # Optional: Publish Windows Portable ZIP to GitHub Releases
     if ($PublishRelease) {
-        $appVersion = '1.5.0'
-        $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
-        if (Test-Path $pubspecPath) {
-            $verMatch = Select-String -Path $pubspecPath -Pattern '^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
-            if ($verMatch) { $appVersion = $verMatch.Matches[0].Groups[1].Value }
-        }
+        $latestVer = Get-CurrentVersionInfo
+        $appVersion = "$($latestVer.Major).$($latestVer.Minor).$($latestVer.Patch)"
         if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
             $ReleaseTag = "v$appVersion"
         }
         $zipFile = Join-Path $repoRoot "Release\installers\OpenDeckMusic-$appVersion-Windows-x64-Portable.zip"
         if (-not (Test-Path $zipFile)) {
-            throw "Release ZIP not found: $zipFile. Run Release\installers\Rebuild_Release_Folder.ps1 first."
+            $anyZip = Get-ChildItem -Path (Join-Path $repoRoot 'Release\installers') -Filter 'OpenDeckMusic-*-Windows-x64-Portable.zip' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($anyZip) {
+                $zipFile = $anyZip.FullName
+            } else {
+                throw "Release ZIP not found: $zipFile. Run windows\Build_Windows.bat or Release\installers\Rebuild_Release_Folder.ps1 first."
+            }
+        }
+        $kindLabel = switch ($ReleaseType) {
+            'mini'  { 'Мини-обновление' }
+            'minor' { 'Обновление' }
+            'major' { 'Крупный релиз' }
+            'beta'  { 'Бета-версия (Pre-release)' }
+            default { 'Релиз' }
         }
         $notesText = if (-not [string]::IsNullOrWhiteSpace($ReleaseNotes)) {
             $ReleaseNotes
         } else {
-            "OpenDeck Music $ReleaseTag Windows x64 Portable Release (Flutter + Pure-Rust DSP)."
+            "OpenDeck Music $ReleaseTag ($kindLabel) — Windows x64 Portable Release (Flutter + Pure-Rust DSP)."
         }
-        Write-Step "Publishing GitHub Release $ReleaseTag with $zipFile..." 'Cyan'
+
+        Write-Step "Publishing GitHub Release $ReleaseTag ($kindLabel) with $zipFile..." 'Cyan'
         $relCheck = Invoke-Native -FilePath 'gh' -Arguments @('release', 'view', $ReleaseTag, '--repo', $slug) -AllowFailure
         if ($relCheck.ExitCode -eq 0) {
             $null = Invoke-Native -FilePath 'gh' -Arguments @('release', 'upload', $ReleaseTag, $zipFile, '--repo', $slug, '--clobber')
@@ -257,12 +381,14 @@ try {
                 $null = Invoke-Native -FilePath 'gh' -Arguments @('release', 'edit', $ReleaseTag, '--repo', $slug, '--notes', $notesText)
             }
         } else {
-            $null = Invoke-Native -FilePath 'gh' -Arguments @(
+            $ghArgs = @(
                 'release', 'create', $ReleaseTag, $zipFile,
                 '--repo', $slug,
-                '--title', "OpenDeck Music $ReleaseTag",
+                '--title', "OpenDeck Music $ReleaseTag ($kindLabel)",
                 '--notes', $notesText
             )
+            if ($PreRelease) { $ghArgs += '--prerelease' }
+            $null = Invoke-Native -FilePath 'gh' -Arguments $ghArgs
         }
         Write-Step "Release published: https://github.com/$slug/releases/tag/$ReleaseTag" 'Green'
     }

@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -95,8 +95,8 @@ class UpdateChecker {
   static const currentAppVersion = AppVersion(
     major: 1,
     minor: 5,
-    patch: 0,
-    buildNumber: 15,
+    patch: 1,
+    buildNumber: 16,
   );
 
   final String repositorySlug;

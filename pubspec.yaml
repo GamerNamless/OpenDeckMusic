@@ -1,4 +1,4 @@
-name: opendeck_music
+﻿name: opendeck_music
 description: "OpenDeck Music — мультиплатформенный музыкальный агрегатор с модульной плагинной архитектурой."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.5.0+15
+version: 1.5.1+16
 
 environment:
   sdk: ^3.14.4
@@ -36,6 +36,7 @@ workspace:
   - plugins/exporter_zip
   - plugins/ui_theme_dark
   - plugins/integration_lastfm
+  - plugins/integration_streamer_overlay
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -67,6 +68,7 @@ dependencies:
   opendeck_plugin_exporter_zip: ^0.1.0
   opendeck_plugin_ui_theme_dark: ^0.1.0
   opendeck_plugin_integration_lastfm: ^0.1.0
+  opendeck_plugin_integration_streamer_overlay: ^0.1.0
   isar_community: ^3.4.1
   isar_community_flutter_libs: ^3.4.1
   path_provider: ^2.1.7

@@ -10,6 +10,16 @@ enum AppThemeMode {
   final String label;
 }
 
+/// Visual styles supported by the 60 FPS Rust FFT visualizer.
+enum FftVisualizerStyle {
+  bars('Столбцы'),
+  mirror('Зеркало'),
+  dots('Неон-точки');
+
+  const FftVisualizerStyle(this.label);
+  final String label;
+}
+
 /// Design tokens exposed through [ThemeExtension] and provided by `ui:theme_*` plugins.
 @immutable
 class DesignTokens extends ThemeExtension<DesignTokens> {
@@ -24,6 +34,13 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     required this.accent,
     required this.accentSecondary,
     required this.miniPlayerHeight,
+    this.cardRadius = 13,
+    this.buttonRadius = 11,
+    this.sidebarWidth = 180,
+    this.glowIntensity = 1.0,
+    this.animationScale = 1.0,
+    this.fftStyle = FftVisualizerStyle.bars,
+    this.fftBarCount = 32,
   });
 
   final Color canvas;
@@ -36,6 +53,13 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
   final Color accent;
   final Color accentSecondary;
   final double miniPlayerHeight;
+  final double cardRadius;
+  final double buttonRadius;
+  final double sidebarWidth;
+  final double glowIntensity;
+  final double animationScale;
+  final FftVisualizerStyle fftStyle;
+  final int fftBarCount;
 
   static const dark = DesignTokens(
     canvas: Color(0xFF0E0F12),
@@ -75,6 +99,13 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     Color? accent,
     Color? accentSecondary,
     double? miniPlayerHeight,
+    double? cardRadius,
+    double? buttonRadius,
+    double? sidebarWidth,
+    double? glowIntensity,
+    double? animationScale,
+    FftVisualizerStyle? fftStyle,
+    int? fftBarCount,
   }) {
     return DesignTokens(
       canvas: canvas ?? this.canvas,
@@ -87,6 +118,13 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
       accent: accent ?? this.accent,
       accentSecondary: accentSecondary ?? this.accentSecondary,
       miniPlayerHeight: miniPlayerHeight ?? this.miniPlayerHeight,
+      cardRadius: cardRadius ?? this.cardRadius,
+      buttonRadius: buttonRadius ?? this.buttonRadius,
+      sidebarWidth: sidebarWidth ?? this.sidebarWidth,
+      glowIntensity: glowIntensity ?? this.glowIntensity,
+      animationScale: animationScale ?? this.animationScale,
+      fftStyle: fftStyle ?? this.fftStyle,
+      fftBarCount: fftBarCount ?? this.fftBarCount,
     );
   }
 
@@ -105,6 +143,14 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
       accentSecondary: Color.lerp(accentSecondary, other.accentSecondary, t)!,
       miniPlayerHeight:
           miniPlayerHeight + (other.miniPlayerHeight - miniPlayerHeight) * t,
+      cardRadius: cardRadius + (other.cardRadius - cardRadius) * t,
+      buttonRadius: buttonRadius + (other.buttonRadius - buttonRadius) * t,
+      sidebarWidth: sidebarWidth + (other.sidebarWidth - sidebarWidth) * t,
+      glowIntensity: glowIntensity + (other.glowIntensity - glowIntensity) * t,
+      animationScale:
+          animationScale + (other.animationScale - animationScale) * t,
+      fftStyle: t < 0.5 ? fftStyle : other.fftStyle,
+      fftBarCount: t < 0.5 ? fftBarCount : other.fftBarCount,
     );
   }
 }
@@ -179,7 +225,7 @@ class DarkUiThemeService implements UiThemeService {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(13),
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
           side: BorderSide(color: tokens.borderSubtle, width: 1),
         ),
       ),
@@ -188,8 +234,24 @@ class DarkUiThemeService implements UiThemeService {
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),
         labelStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(
+            (tokens.buttonRadius - 1).clamp(4.0, 24.0),
+          ),
           side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.buttonRadius),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.buttonRadius),
+          ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

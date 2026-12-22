@@ -189,6 +189,33 @@ class YouTubeMusicSource implements MusicSource {
     }
 
     final coverUrl = _extractThumbnail(raw);
+    final tags = <String>{};
+    int? year;
+    final rawYear = raw['year'];
+    if (rawYear is num) {
+      year = rawYear.toInt();
+    } else if (rawYear is String) {
+      year = int.tryParse(rawYear.trim());
+    }
+    if (year == null && album != null) {
+      final ym = RegExp(r'\b(19|20)\d{2}\b').firstMatch(album);
+      if (ym != null) year = int.tryParse(ym.group(0)!);
+    }
+    final rawTags = raw['tags'] ?? raw['genres'];
+    if (rawTags is List) {
+      for (final t in rawTags.whereType<String>()) {
+        final clean = t.trim().toLowerCase();
+        if (clean.isNotEmpty) tags.add(clean);
+      }
+    }
+    final vType = (raw['videoType'] as String?)?.toUpperCase();
+    if (vType == 'MUSIC_VIDEO_TYPE_OMV') tags.add('клип');
+    final explicit =
+        raw['isExplicit'] == true ||
+        raw['explicit'] == true ||
+        (raw['badges'] is List &&
+            (raw['badges'] as List).toString().contains('EXPLICIT'));
+
     return Track(
       sourceId: videoId,
       source: id,
@@ -197,6 +224,9 @@ class YouTubeMusicSource implements MusicSource {
       album: album,
       coverUrl: coverUrl,
       durationMs: durationSeconds != null ? durationSeconds * 1000 : null,
+      tags: List<String>.unmodifiable(tags),
+      year: year,
+      explicit: explicit,
     );
   }
 

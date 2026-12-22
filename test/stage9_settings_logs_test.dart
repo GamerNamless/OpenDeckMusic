@@ -9,6 +9,7 @@ import 'package:opendeck_music/app.dart';
 import 'package:opendeck_music/core/di/database_provider.dart';
 import 'package:opendeck_music/core/di/kernel_provider.dart';
 import 'package:opendeck_music/core/logging/app_logger.dart';
+import 'package:opendeck_music/data/local/isar_models/cached_track.dart';
 import 'package:opendeck_music/data/local/isar_service.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_dsp_bpm/dsp_bpm.dart';
@@ -406,5 +407,105 @@ plugins:
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     });
+
+    testWidgets(
+      'Collections grid, Streamer OBS Studio, Appearance Style Save/Load, and Library Tag Cloud work end-to-end',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 720);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final tempDir = Directory.systemTemp.createTempSync('opendeck_v16_');
+        final isar = IsarService.openSync(
+          directory: tempDir.path,
+          name: 'v16_${DateTime.now().microsecondsSinceEpoch}',
+        );
+        // Seed one track with rich metadata (year, genre tags, BPM) for Tag Cloud check.
+        isar.upsertTrackSync(
+          CachedTrack()
+            ..trackKey = 'yandex:meta1'
+            ..sourceId = 'meta1'
+            ..source = 'yandex'
+            ..title = 'Neon Pulse'
+            ..artist = 'Synth Artist'
+            ..album = 'Future'
+            ..bpm = 136
+            ..year = 2024
+            ..tags = ['synthwave', 'рок']
+            ..cachedAt = DateTime.now().toUtc(),
+        );
+        addTearDown(() async {
+          await isar.close(deleteFromDisk: true);
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              profileYamlLoaderProvider.overrideWithValue(
+                (path) async => File(path).readAsStringSync(),
+              ),
+              tokenVaultProvider.overrideWithValue(InMemoryTokenVault()),
+              playerServiceOverrideProvider.overrideWithValue(
+                FakePlayerService(),
+              ),
+              isarServiceProvider.overrideWith((_) async => isar),
+            ],
+            child: const OpenDeckMusicApp(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Collections tab ("Коллекция") -> create playlist -> appears as card in grid.
+        await tester.tap(find.text('Коллекция'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('collections-create-playlist-btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('create-playlist-name-field')),
+          'Стрим Хит-Лист',
+        );
+        await tester.tap(find.byKey(const Key('create-playlist-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Стрим Хит-Лист'), findsOneWidget);
+
+        // 2. Library tab ("Медиатека") -> verify collected Tag Cloud shows #synthwave & #драйв!
+        await tester.tap(find.text('Медиатека'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('library-tag-cloud')), findsOneWidget);
+        expect(find.byKey(const Key('library-tag-synthwave')), findsOneWidget);
+        expect(find.byKey(const Key('library-tag-драйв')), findsOneWidget);
+        expect(find.byKey(const Key('library-track-meta1')), findsOneWidget);
+
+        // 3. Streamer tab ("Стример") -> live OBS preview, switch alert style, trigger test alert.
+        await tester.tap(find.text('Стример'));
+        await tester.pumpAndSettle();
+        expect(find.text('Живой предпросмотр OBS-алерта'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('streamer-theme-cyber_card')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('streamer-test-alert-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Midnight Neon Drive'), findsOneWidget);
+
+        // 4. Settings -> "Внешний вид" tab -> Save custom style & verify it appears in presets.
+        await tester.tap(find.text('Настройки'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('settings-tab-appearance')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('appearance-styles-card')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('appearance-save-style-btn')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('save-style-name-field')),
+          'Мой Стрим Стиль',
+        );
+        await tester.tap(find.byKey(const Key('save-style-confirm-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('Мой Стрим Стиль'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }

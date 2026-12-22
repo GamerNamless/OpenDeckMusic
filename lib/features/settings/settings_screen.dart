@@ -19,9 +19,16 @@ import '../../domain/usecases/import_library.dart';
 import '../auth/auth_controller.dart';
 import '../plugins/plugin_config_dialogs.dart';
 import '../../shared/widgets/smooth_animations.dart';
+import 'widgets/appearance_customization_panel.dart';
 import 'widgets/log_viewer_card.dart';
 
-enum _SettingsSection { all, general, visibilityAndPlugins, diagnostics }
+enum _SettingsSection {
+  all,
+  appearance,
+  general,
+  visibilityAndPlugins,
+  diagnostics,
+}
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -276,8 +283,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final appearance = ref.watch(appearanceProvider);
-    final appearanceNotifier = ref.read(appearanceProvider.notifier);
     final kernelAsync = ref.watch(kernelProvider);
     final authAsync = ref.watch(authControllerProvider);
     final visibility = ref.watch(pluginVisibilityProvider);
@@ -286,8 +291,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final errorCount = logs.where((e) => e.level == AppLogLevel.error).length;
     final tokens = context.tokens;
 
-    final showGeneral =
+    final showServices =
         _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.general;
+    final showAppearance =
+        _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.appearance ||
         _activeSection == _SettingsSection.general;
     final showPluginsSection =
         _activeSection == _SettingsSection.all ||
@@ -338,8 +347,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     setState(() => _activeSection = _SettingsSection.all),
               ),
               ChoiceChip(
+                key: const Key('settings-tab-appearance'),
+                avatar: const Icon(Icons.palette_outlined, size: 15),
+                label: const Text('Внешний вид'),
+                selected: _activeSection == _SettingsSection.appearance,
+                onSelected: (_) =>
+                    setState(() => _activeSection = _SettingsSection.appearance),
+              ),
+              ChoiceChip(
                 key: const Key('settings-tab-general'),
-                label: const Text('Сервисы и тема'),
+                label: const Text('Сервисы'),
                 selected: _activeSection == _SettingsSection.general,
                 onSelected: (_) =>
                     setState(() => _activeSection = _SettingsSection.general),
@@ -373,7 +390,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-          if (showGeneral) ...[
+          if (showServices) ...[
           // 1. Streaming Services & Per-Source Ad Filters (moved from WaveScreen)
           Text('Сервисы', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -497,129 +514,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ],
 
-          // 2. Appearance & Colors
-          const SizedBox(height: 20),
+          ],
+
+          // 2. Full Appearance & Style Customization Studio
+          if (showAppearance) ...[
+          if (showServices) const SizedBox(height: 18),
           Text(
-            'Оформление и цвета',
+            'Внешний вид и кастомизация',
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Тема интерфейса',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Базовая тёмная палитра или чистый чёрный фон AMOLED.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 14),
-                  SegmentedButton<AppThemeMode>(
-                    segments: [
-                      for (final mode in AppThemeMode.values)
-                        ButtonSegment<AppThemeMode>(
-                          value: mode,
-                          label: Text(mode.label),
-                          icon: Icon(
-                            mode == AppThemeMode.dark
-                                ? Icons.dark_mode_outlined
-                                : Icons.contrast_rounded,
-                          ),
-                        ),
-                    ],
-                    selected: {appearance.mode},
-                    onSelectionChanged: (selection) {
-                      appearanceNotifier.setMode(selection.first);
-                    },
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Акцентный цвет и градиент эквалайзера',
-                          style: Theme.of(context).textTheme.titleMedium
-                              ?.copyWith(fontSize: 14),
-                        ),
-                      ),
-                      TextButton(
-                        key: const Key('appearance-reset-btn'),
-                        onPressed: appearanceNotifier.resetDefaults,
-                        child: const Text('Сбросить'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (final preset in AccentPreset.presets)
-                        _AccentSwatch(
-                          preset: preset,
-                          selected: appearance.accentId == preset.id,
-                          onTap: () {
-                            appearanceNotifier.selectAccentPreset(preset);
-                            ref.read(appLogHubProvider).info(
-                              'Theme',
-                              'Выбрана палитра: ${preset.name}',
-                            );
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Масштаб интерфейса',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontSize: 13.5,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<UiScalePreset>(
-                    key: const Key('appearance-scale-selector'),
-                    segments: [
-                      for (final preset in UiScalePreset.values)
-                        ButtonSegment<UiScalePreset>(
-                          value: preset,
-                          label: Text(preset.label),
-                        ),
-                    ],
-                    selected: {appearance.uiScale},
-                    onSelectionChanged: (selection) {
-                      appearanceNotifier.setUiScale(selection.first);
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  SwitchListTile(
-                    key: const Key('appearance-fft-switch'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('FFT-визуализация в плеере'),
-                    subtitle: const Text(
-                      'Отрисовка спектра 60 FPS через Rust DSP',
-                    ),
-                    value: appearance.showFftVisualizer,
-                    onChanged: appearanceNotifier.setShowFftVisualizer,
-                  ),
-                  SwitchListTile(
-                    key: const Key('appearance-compact-mini-switch'),
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Компактный mini-player'),
-                    subtitle: const Text('Уменьшенная высота панели плеера'),
-                    value: appearance.compactMiniPlayer,
-                    onChanged: appearanceNotifier.setCompactMiniPlayer,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
+          const SizedBox(height: 10),
+          const AppearanceCustomizationPanel(),
           ],
 
           // 3. Visibility & Plugin Manager
@@ -645,6 +550,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     value: visibility.showPluginsTab,
                     onChanged: visibilityNotifier.setShowPluginsTab,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-show-streamer-tab'),
+                    title: const Text('Показывать вкладку «Стример» в меню'),
+                    subtitle: const Text(
+                      'Студия OBS-алерта и предпросмотр оверлея для прямых эфиров',
+                    ),
+                    value: visibility.showStreamerTab,
+                    onChanged: visibilityNotifier.setShowStreamerTab,
                   ),
                   SwitchListTile(
                     key: const Key('settings-show-plugins-in-settings'),
@@ -981,80 +895,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
         ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AccentSwatch extends StatelessWidget {
-  const _AccentSwatch({
-    required this.preset,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final AccentPreset preset;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-
-    return InkWell(
-      key: Key('accent-preset-${preset.id}'),
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: AnimatedScale(
-        scale: selected ? 1.03 : 1.0,
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-          decoration: BoxDecoration(
-            color: tokens.surfaceElevated,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: selected ? preset.primary : tokens.borderSubtle,
-              width: selected ? 2 : 1,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: [preset.primary, preset.secondary],
-                  ),
-                ),
-                child: AnimatedIconPop(
-                  child: selected
-                      ? const Icon(
-                          Icons.check_rounded,
-                          key: ValueKey<bool>(true),
-                          size: 12,
-                          color: Color(0xFF0E0F12),
-                        )
-                      : const SizedBox.shrink(key: ValueKey<bool>(false)),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Text(
-                preset.name,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: selected ? tokens.textPrimary : tokens.textSecondary,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

@@ -18,3 +18,10 @@ plugins:
   - id: ui:theme_dark
   - id: exporter:zip
   - id: integration:lastfm_scrobbler
+  - id: integration:streamer_overlay
+    config:
+      port: 43830
+      autoStart: false
+      theme: glass_neon
+      position: bottom-left
+      autoHideSeconds: 8

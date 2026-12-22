@@ -143,6 +143,16 @@ abstract final class PluginCatalog {
       isConfigurable: true,
     ),
     PluginDescriptor(
+      id: 'integration:streamer_overlay',
+      title: 'Алерт для стримеров (OBS Overlay)',
+      category: PluginCategory.tools,
+      description:
+          'Отдельный плагин для стримов (OBS / Twitch / YouTube): локальный HTTP + SSE сервер '
+          'с прозрачным анимированным алертом (обложка, автор, название, иконка сервиса, теги и прогресс).',
+      icon: Icons.live_tv_rounded,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
       id: 'dev:stub_probe',
       title: 'Диагностический зонд ядра',
       category: PluginCategory.debug,
@@ -188,6 +198,7 @@ abstract final class PluginCatalog {
 class PluginVisibilityState {
   const PluginVisibilityState({
     this.showPluginsTab = true,
+    this.showStreamerTab = true,
     this.showPluginsInSettings = true,
     this.showHiddenPlugins = false,
     this.hideDebugPlugins = false,
@@ -195,6 +206,7 @@ class PluginVisibilityState {
   });
 
   final bool showPluginsTab;
+  final bool showStreamerTab;
   final bool showPluginsInSettings;
   final bool showHiddenPlugins;
   final bool hideDebugPlugins;
@@ -215,6 +227,7 @@ class PluginVisibilityState {
 
   PluginVisibilityState copyWith({
     bool? showPluginsTab,
+    bool? showStreamerTab,
     bool? showPluginsInSettings,
     bool? showHiddenPlugins,
     bool? hideDebugPlugins,
@@ -222,6 +235,7 @@ class PluginVisibilityState {
   }) {
     return PluginVisibilityState(
       showPluginsTab: showPluginsTab ?? this.showPluginsTab,
+      showStreamerTab: showStreamerTab ?? this.showStreamerTab,
       showPluginsInSettings:
           showPluginsInSettings ?? this.showPluginsInSettings,
       showHiddenPlugins: showHiddenPlugins ?? this.showHiddenPlugins,
@@ -232,6 +246,7 @@ class PluginVisibilityState {
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'showPluginsTab': showPluginsTab,
+    'showStreamerTab': showStreamerTab,
     'showPluginsInSettings': showPluginsInSettings,
     'showHiddenPlugins': showHiddenPlugins,
     'hideDebugPlugins': hideDebugPlugins,
@@ -242,6 +257,7 @@ class PluginVisibilityState {
     final rawHidden = json['hiddenPluginIds'];
     return PluginVisibilityState(
       showPluginsTab: (json['showPluginsTab'] as bool?) ?? true,
+      showStreamerTab: (json['showStreamerTab'] as bool?) ?? true,
       showPluginsInSettings: (json['showPluginsInSettings'] as bool?) ?? true,
       showHiddenPlugins: (json['showHiddenPlugins'] as bool?) ?? false,
       hideDebugPlugins: (json['hideDebugPlugins'] as bool?) ?? false,
@@ -292,6 +308,9 @@ class PluginVisibilityNotifier extends Notifier<PluginVisibilityState> {
 
   void setShowPluginsTab(bool value) =>
       _update(state.copyWith(showPluginsTab: value));
+
+  void setShowStreamerTab(bool value) =>
+      _update(state.copyWith(showStreamerTab: value));
 
   void setShowPluginsInSettings(bool value) =>
       _update(state.copyWith(showPluginsInSettings: value));

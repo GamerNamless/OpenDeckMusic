@@ -12,6 +12,7 @@ import 'package:opendeck_plugin_dsp_bpm/dsp_bpm.dart';
 import 'package:opendeck_plugin_dsp_visualizer/dsp_visualizer.dart';
 import 'package:opendeck_plugin_exporter_zip/exporter_zip.dart';
 import 'package:opendeck_plugin_integration_lastfm/integration_lastfm.dart';
+import 'package:opendeck_plugin_integration_streamer_overlay/integration_streamer_overlay.dart';
 import 'package:opendeck_plugin_music_source_local/music_source_local.dart';
 import 'package:opendeck_plugin_music_source_spotify/music_source_spotify.dart';
 import 'package:opendeck_plugin_music_source_yandex/music_source_yandex.dart';
@@ -46,7 +47,8 @@ void main() {
         )
         ..register(UiThemeDarkPlugin.pluginId, UiThemeDarkPlugin.new)
         ..register(ZipExporterPlugin.pluginId, ZipExporterPlugin.new)
-        ..register(LastFmScrobblerPlugin.pluginId, LastFmScrobblerPlugin.new);
+        ..register(LastFmScrobblerPlugin.pluginId, LastFmScrobblerPlugin.new)
+        ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new);
     }
 
     test('mounts EVERY plugin in profile.mobile.yaml and profile.desktop.yaml with strict: true',
