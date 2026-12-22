@@ -74,6 +74,12 @@ class IsarService {
     });
   }
 
+  void upsertTrackSync(CachedTrack track) {
+    _isar.writeTxnSync(() {
+      _isar.cachedTracks.putByTrackKeySync(track);
+    });
+  }
+
   Future<void> upsertTracks(List<CachedTrack> tracks) async {
     if (tracks.isEmpty) return;
     await _isar.writeTxn(() async {
@@ -195,8 +201,43 @@ class IsarService {
     });
   }
 
+  void upsertPlaylistSync(PlaylistRecord record) {
+    _isar.writeTxnSync(() {
+      _isar.playlistRecords.putByPlaylistKeySync(record);
+    });
+  }
+
   Future<List<PlaylistRecord>> getPlaylists() {
     return _isar.playlistRecords.where().findAll();
+  }
+
+  List<PlaylistRecord> getPlaylistsSync() {
+    return _isar.playlistRecords.where().findAllSync();
+  }
+
+  PlaylistRecord? getPlaylistByKeySync(String playlistKey) {
+    return _isar.playlistRecords.getByPlaylistKeySync(playlistKey);
+  }
+
+  Future<void> deletePlaylist(String playlistKey) async {
+    await _isar.writeTxn(() async {
+      await _isar.playlistRecords.deleteByPlaylistKey(playlistKey);
+    });
+  }
+
+  void deletePlaylistSync(String playlistKey) {
+    _isar.writeTxnSync(() {
+      _isar.playlistRecords.deleteByPlaylistKeySync(playlistKey);
+    });
+  }
+
+  List<CachedTrack> getTracksByKeysSync(List<String> trackKeys) {
+    final result = <CachedTrack>[];
+    for (final key in trackKeys) {
+      final rec = _isar.cachedTracks.getByTrackKeySync(key);
+      if (rec != null) result.add(rec);
+    }
+    return result;
   }
 
   // ---- Cross-platform JSON Export / Import (never raw Isar binaries!) ----

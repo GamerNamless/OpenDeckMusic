@@ -5,8 +5,8 @@ echo ============================================================
 echo   OpenDeck Music - Push Code + Publish GitHub Release ZIP
 echo ============================================================
 echo.
-set /p REL_TAG=Release tag (default v1.0.0): 
-if "%REL_TAG%"=="" set REL_TAG=v1.0.0
+set /p REL_TAG=Release tag (default v1.5.0): 
+if "%REL_TAG%"=="" set REL_TAG=v1.5.0
 set /p COMMIT_MSG=Commit message (leave empty for auto timestamp): 
 echo.
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0push_to_github.ps1" -CommitMessage "%COMMIT_MSG%" -PublishRelease -ReleaseTag "%REL_TAG%"

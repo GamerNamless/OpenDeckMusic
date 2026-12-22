@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
@@ -75,6 +77,159 @@ void main() {
           .toList();
       expect(result.length, 1);
       expect(result.first.sourceId, 'yt_vid_200');
+    });
+
+    test('computes real SAPISIDHASH, parses real InnerTube renderers, and falls back to IOS player URL',
+        () async {
+      final hash = YouTubeMusicSource.buildSapisidHash(
+        'SID=abc; SAPISID=my_sapisid_value; HSID=xyz',
+        timestampSeconds: 1700000000,
+      );
+      expect(hash, startsWith('SAPISIDHASH 1700000000_'));
+      expect(hash!.split('_').last.length, 40);
+
+      final vault = InMemoryTokenVault();
+      await vault.saveSession(
+        'youtube',
+        const AuthSession(
+          accessToken: '',
+          cookies: 'SAPISID=my_sapisid_value; SID=abc',
+        ),
+      );
+
+      String? capturedAuth;
+      var playerCalls = 0;
+      final mockClient = MockClient((request) async {
+        capturedAuth = request.headers['Authorization'];
+        if (request.url.path.endsWith('/browse')) {
+          return http.Response(
+            jsonEncode({
+              'contents': {
+                'singleColumnBrowseResultsRenderer': {
+                  'tabs': [
+                    {
+                      'tabRenderer': {
+                        'content': {
+                          'sectionListRenderer': {
+                            'contents': [
+                              {
+                                'musicShelfRenderer': {
+                                  'contents': [
+                                    {
+                                      'musicResponsiveListItemRenderer': {
+                                        'playlistItemData': {'videoId': 'real_yt_1'},
+                                        'flexColumns': [
+                                          {
+                                            'musicResponsiveListItemFlexColumnRenderer': {
+                                              'text': {
+                                                'runs': [
+                                                  {'text': 'Midnight City'},
+                                                ],
+                                              },
+                                            },
+                                          },
+                                          {
+                                            'musicResponsiveListItemFlexColumnRenderer': {
+                                              'text': {
+                                                'runs': [
+                                                  {
+                                                    'text': 'M83',
+                                                    'navigationEndpoint': {
+                                                      'browseEndpoint': {
+                                                        'browseId': 'UC_m83',
+                                                      },
+                                                    },
+                                                  },
+                                                  {'text': ' • '},
+                                                  {
+                                                    'text': 'Hurry Up',
+                                                    'navigationEndpoint': {
+                                                      'browseEndpoint': {
+                                                        'browseId': 'MPREb_album1',
+                                                      },
+                                                    },
+                                                  },
+                                                  {'text': ' • '},
+                                                  {'text': '4:03'},
+                                                ],
+                                              },
+                                            },
+                                          },
+                                        ],
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (request.url.path.endsWith('/player')) {
+          playerCalls++;
+          if (playerCalls == 1) {
+            // WEB_REMIX returns obfuscated signatureCipher without direct url
+            return http.Response(
+              jsonEncode({
+                'playabilityStatus': {'status': 'OK'},
+                'streamingData': {
+                  'adaptiveFormats': [
+                    {
+                      'mimeType': 'audio/mp4',
+                      'bitrate': 128000,
+                      'signatureCipher': 's=abc&url=https://blocked',
+                    },
+                  ],
+                },
+              }),
+              200,
+            );
+          }
+          // IOS client fallback returns direct playable audio URL
+          return http.Response(
+            jsonEncode({
+              'playabilityStatus': {'status': 'OK'},
+              'streamingData': {
+                'adaptiveFormats': [
+                  {
+                    'mimeType': 'audio/mp4',
+                    'bitrate': 160000,
+                    'url': 'https://rr1.googlevideo.com/videoplayback?id=real_yt_1',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final source = YouTubeMusicSource(httpClient: mockClient, tokenVault: vault);
+      final tracks = await source.getRecommendations().toList();
+      expect(capturedAuth, startsWith('SAPISIDHASH '));
+      expect(tracks.length, 1);
+      expect(tracks.first.sourceId, 'real_yt_1');
+      expect(tracks.first.title, 'Midnight City');
+      expect(tracks.first.artist, 'M83');
+      expect(tracks.first.album, 'Hurry Up');
+
+      final playback = await source.resolvePlayback('real_yt_1');
+      expect(playback, isA<DirectStreamSource>());
+      expect(
+        (playback as DirectStreamSource).url.toString(),
+        contains('googlevideo.com'),
+      );
+      expect(playerCalls, 2);
     });
   });
 }

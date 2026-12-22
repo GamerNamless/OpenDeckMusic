@@ -185,5 +185,226 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     });
+
+    testWidgets('WaveScreen automatically renders tracks from connected source and plays on tap',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final tempDir = Directory.systemTemp.createTempSync('opendeck_wave_');
+      final audioFile = File('${tempDir.path}${Platform.pathSeparator}Daft Punk - Harder Better.mp3');
+      audioFile.writeAsBytesSync(List<int>.filled(256, 0));
+
+      final isar = IsarService.openSync(
+        directory: tempDir.path,
+        name: 'wave_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      final fakePlayer = FakePlayerService();
+      addTearDown(() async {
+        await isar.close(deleteFromDisk: true);
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final yaml = '''
+name: desktop
+plugins:
+  - id: music_source:local_files
+    config:
+      directories:
+        - '${tempDir.path.replaceAll(r'\', r'\\')}'
+  - id: player:audio_service
+  - id: ui:theme_dark
+''';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileYamlLoaderProvider.overrideWithValue((_) async => yaml),
+            tokenVaultProvider.overrideWithValue(InMemoryTokenVault()),
+            playerServiceOverrideProvider.overrideWithValue(fakePlayer),
+            isarServiceProvider.overrideWith((_) async => isar),
+          ],
+          child: const OpenDeckMusicApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Track from connected source automatically renders right on WaveScreen!
+      expect(find.byKey(const Key('wave-track-0')), findsOneWidget);
+      expect(find.text('Harder Better'), findsOneWidget);
+      expect(find.textContaining('Daft Punk'), findsOneWidget);
+
+      // Tapping track starts playback immediately in mini-player.
+      await tester.tap(find.byKey(const Key('wave-track-0')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(fakePlayer.currentState.isPlaying, isTrue);
+
+      await fakePlayer.stop();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Creates custom local playlist on WaveScreen and adds track to it',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final tempDir = Directory.systemTemp.createTempSync('opendeck_pl_');
+      final audioFile = File('${tempDir.path}${Platform.pathSeparator}Kino - Gruppa Krovi.mp3');
+      audioFile.writeAsBytesSync(List<int>.filled(256, 0));
+
+      final isar = IsarService.openSync(
+        directory: tempDir.path,
+        name: 'pl_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      final fakePlayer = FakePlayerService();
+      addTearDown(() async {
+        await isar.close(deleteFromDisk: true);
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final yaml = '''
+name: desktop
+plugins:
+  - id: music_source:local_files
+    config:
+      directories:
+        - '${tempDir.path.replaceAll(r'\', r'\\')}'
+  - id: player:audio_service
+  - id: ui:theme_dark
+''';
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileYamlLoaderProvider.overrideWithValue((_) async => yaml),
+            tokenVaultProvider.overrideWithValue(InMemoryTokenVault()),
+            playerServiceOverrideProvider.overrideWithValue(fakePlayer),
+            isarServiceProvider.overrideWith((_) async => isar),
+          ],
+          child: const OpenDeckMusicApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Playlists tab and create a new custom playlist.
+      await tester.tap(find.byKey(const Key('wave-tab-playlists')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('wave-create-playlist-btn')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('create-playlist-name-field')),
+        'Мой топ-микс',
+      );
+      await tester.tap(find.byKey(const Key('create-playlist-confirm-btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Мой топ-микс'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('Plugins tab displays built-in descriptions, hides plugins, and Settings toggles Plugins tab visibility',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final tempDir = Directory.systemTemp.createTempSync('opendeck_plugs_');
+      final isar = IsarService.openSync(
+        directory: tempDir.path,
+        name: 'plugs_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      addTearDown(() async {
+        await isar.close(deleteFromDisk: true);
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileYamlLoaderProvider.overrideWithValue(
+              (path) async => File(path).readAsStringSync(),
+            ),
+            tokenVaultProvider.overrideWithValue(InMemoryTokenVault()),
+            playerServiceOverrideProvider.overrideWithValue(FakePlayerService()),
+            isarServiceProvider.overrideWith((_) async => isar),
+          ],
+          child: const OpenDeckMusicApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Open dedicated Plugins tab -> sees all 11 built-in plugins & Russian descriptions.
+      expect(find.text('Плагины'), findsOneWidget);
+      await tester.tap(find.text('Плагины'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Встроенные плагины OpenDeck Music'), findsOneWidget);
+      expect(find.byKey(const Key('plugin-card-music_source:yandex')), findsOneWidget);
+
+      // Hide Yandex plugin card from view -> disappears until "Скрытые" toggle is enabled.
+      final hideYandexBtn = find.byKey(const Key('plugins-hide-music_source:yandex'));
+      await tester.ensureVisible(hideYandexBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(hideYandexBtn);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plugin-card-music_source:yandex')), findsNothing);
+
+      // Enable "Скрытые" filter chip -> hidden plugin reappears with "Скрыт" tag.
+      final toggleHiddenChip = find.byKey(const Key('plugins-toggle-hidden'));
+      await tester.ensureVisible(toggleHiddenChip);
+      await tester.pumpAndSettle();
+      await tester.tap(toggleHiddenChip);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('plugin-card-music_source:yandex')), findsOneWidget);
+
+      // 2. Open Settings -> Visibility & Plugins sub-tab -> hide the "Плагины" navigation tab!
+      await tester.tap(find.text('Настройки'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('settings-tab-plugins')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings-visibility-card')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('settings-show-plugins-tab')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(NavigationRail),
+          matching: find.text('Плагины'),
+        ),
+        findsNothing,
+      );
+
+      // Turn it back on -> "Плагины" returns to NavigationRail!
+      await tester.tap(find.byKey(const Key('settings-show-plugins-tab')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(NavigationRail),
+          matching: find.text('Плагины'),
+        ),
+        findsOneWidget,
+      );
+
+      // 3. Switch to General tab -> verify UI scale selector & compact default work live.
+      await tester.tap(find.byKey(const Key('settings-tab-general')));
+      await tester.pumpAndSettle();
+      final scaleSelector = find.byKey(const Key('appearance-scale-selector'));
+      await tester.ensureVisible(scaleSelector);
+      await tester.pumpAndSettle();
+      expect(scaleSelector, findsOneWidget);
+      await tester.tap(find.text('Стандарт'));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    });
   });
 }

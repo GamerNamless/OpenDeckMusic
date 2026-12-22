@@ -133,8 +133,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Тема интерфейса'), findsOneWidget);
 
-    // Toggle AMOLED theme
-    await tester.tap(find.text('AMOLED-чёрная'));
+    // Toggle AMOLED theme (scroll past Services panel on narrow mobile height)
+    final amoledBtn = find.text('AMOLED-чёрная');
+    await tester.ensureVisible(amoledBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(amoledBtn);
     await tester.pumpAndSettle();
 
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);

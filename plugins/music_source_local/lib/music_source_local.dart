@@ -139,12 +139,26 @@ class LocalFilesMusicSource implements MusicSource {
 
   Stream<Track> _scanDirectory(Directory dir) async* {
     if (!dir.existsSync()) return;
-    await for (final entity in dir.list(recursive: true, followLinks: false)) {
-      if (entity is! File) continue;
-      final lower = entity.path.toLowerCase();
-      final supported = _supportedExtensions.any(lower.endsWith);
-      if (!supported) continue;
-      yield _buildTrack(entity);
+    final stack = <Directory>[dir];
+    while (stack.isNotEmpty) {
+      final current = stack.removeLast();
+      List<FileSystemEntity> entries;
+      try {
+        entries = current.listSync(recursive: false, followLinks: false);
+      } on FileSystemException {
+        // Skip OS-protected folders / Windows junctions without failing scan.
+        continue;
+      }
+      for (final entity in entries) {
+        if (entity is Directory) {
+          stack.add(entity);
+        } else if (entity is File) {
+          final lower = entity.path.toLowerCase();
+          final supported = _supportedExtensions.any(lower.endsWith);
+          if (!supported) continue;
+          yield _buildTrack(entity);
+        }
+      }
     }
   }
 
@@ -234,15 +248,28 @@ class LocalFilesMusicSourcePlugin implements Plugin {
   @override
   Future<void> apply(AppContext ctx) async {
     final filterAds = ctx.configValue<bool>('filterAds', true)!;
+    final hasExplicitDirs = ctx.config.containsKey('directories');
     final rawDirs = ctx.config['directories'];
-    final dirs = rawDirs is List
+    final dirs = hasExplicitDirs && rawDirs is List
         ? rawDirs.whereType<String>().toList()
-        : const <String>[];
+        : _defaultMusicDirectories();
 
     ctx.provide<MusicSource>(
       serviceName,
       LocalFilesMusicSource(directories: dirs, filterAdsEnabled: filterAds),
     );
+  }
+
+  static List<String> _defaultMusicDirectories() {
+    final candidates = <String>[];
+    final userProfile = Platform.environment['USERPROFILE'];
+    final home = Platform.environment['HOME'];
+    if (Platform.isWindows && userProfile != null && userProfile.isNotEmpty) {
+      candidates.add('$userProfile\\Music');
+    } else if (home != null && home.isNotEmpty) {
+      candidates.add('$home/Music');
+    }
+    return candidates.where((p) => Directory(p).existsSync()).toList();
   }
 
   @override

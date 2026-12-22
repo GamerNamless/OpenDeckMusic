@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../features/auth/auth_screen.dart';
 import '../../features/library/library_screen.dart';
 import '../../features/player/full_player_screen.dart';
+import '../../features/plugins/plugins_screen.dart';
 import '../../features/queue/queue_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/wave/wave_screen.dart';
@@ -14,6 +15,7 @@ abstract final class AppRoutes {
   static const wave = '/wave';
   static const library = '/library';
   static const queue = '/queue';
+  static const plugins = '/plugins';
   static const settings = '/settings';
   static const player = '/player';
   static const auth = '/auth';
@@ -60,6 +62,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
+                path: AppRoutes.plugins,
+                name: 'plugins',
+                builder: (context, state) => const PluginsScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
                 path: AppRoutes.settings,
                 name: 'settings',
                 builder: (context, state) => const SettingsScreen(),
@@ -72,7 +83,29 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.auth,
         name: 'auth',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const AuthScreen(),
+        pageBuilder: (context, state) {
+          return CustomTransitionPage<void>(
+            key: state.pageKey,
+            child: const AuthScreen(),
+            transitionDuration: const Duration(milliseconds: 250),
+            reverseTransitionDuration: const Duration(milliseconds: 200),
+            transitionsBuilder:
+                (context, animation, secondaryAnimation, child) {
+              final curved = CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+                reverseCurve: Curves.easeInCubic,
+              );
+              return FadeTransition(
+                opacity: curved,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+                  child: child,
+                ),
+              );
+            },
+          );
+        },
       ),
       GoRoute(
         path: AppRoutes.player,
@@ -82,21 +115,24 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           return CustomTransitionPage<void>(
             key: state.pageKey,
             child: const FullPlayerScreen(),
-            transitionDuration: const Duration(milliseconds: 280),
-            reverseTransitionDuration: const Duration(milliseconds: 220),
+            transitionDuration: const Duration(milliseconds: 320),
+            reverseTransitionDuration: const Duration(milliseconds: 240),
             transitionsBuilder:
                 (context, animation, secondaryAnimation, child) {
               final curved = CurvedAnimation(
                 parent: animation,
-                curve: Curves.easeOutCubic,
+                curve: Curves.easeOutQuart,
                 reverseCurve: Curves.easeInCubic,
               );
-              return SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 1),
-                  end: Offset.zero,
-                ).animate(curved),
-                child: child,
+              return FadeTransition(
+                opacity: Tween<double>(begin: 0.4, end: 1.0).animate(curved),
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.25),
+                    end: Offset.zero,
+                  ).animate(curved),
+                  child: child,
+                ),
               );
             },
           );

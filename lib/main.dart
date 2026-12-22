@@ -39,7 +39,10 @@ void main() {
       (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.linux)) {
     JustAudioMediaKit.ensureInitialized(windows: true, linux: true);
-    AppLogHub.instance.info('Audio', 'JustAudioMediaKit инициализирован (desktop)');
+    AppLogHub.instance.info(
+      'Audio',
+      'MediaKit (libmpv) инициализирован для desktop',
+    );
   }
 
   runApp(const ProviderScope(child: OpenDeckMusicApp()));

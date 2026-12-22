@@ -18,6 +18,8 @@ class QueueRepository {
   Stream<Track> infiniteMix({
     int? maxTracks,
     List<MusicSource>? sourcesOverride,
+    void Function(String sourceId, Object error, StackTrace stack)?
+    onSourceError,
   }) async* {
     final sources = sourcesOverride ?? await _catalog.authenticatedSources();
     final recommendationSources = sources
@@ -29,9 +31,12 @@ class QueueRepository {
 
     if (recommendationSources.isEmpty) return;
 
-    final iterators = <StreamIterator<Track>>[
+    final entries = <({MusicSource source, StreamIterator<Track> iterator})>[
       for (final source in recommendationSources)
-        StreamIterator<Track>(source.getRecommendations()),
+        (
+          source: source,
+          iterator: StreamIterator<Track>(source.getRecommendations()),
+        ),
     ];
 
     final seenKeys = <String>{};
@@ -39,40 +44,42 @@ class QueueRepository {
     var cursor = 0;
 
     try {
-      while (iterators.isNotEmpty) {
+      while (entries.isNotEmpty) {
         if (maxTracks != null && emitted >= maxTracks) break;
 
-        if (cursor >= iterators.length) {
+        if (cursor >= entries.length) {
           cursor = 0;
         }
-        final current = iterators[cursor];
+        final current = entries[cursor];
 
         bool hasNext;
         try {
-          hasNext = await current.moveNext();
-        } catch (_) {
-          // Isolate broken/timed-out source stream without stopping the mix.
-          await _safeCancel(current);
-          iterators.removeAt(cursor);
+          hasNext = await current.iterator.moveNext();
+        } catch (error, stack) {
+          // Isolate broken/timed-out source stream without stopping the mix,
+          // while surfacing the error to caller/logger for diagnostics.
+          onSourceError?.call(current.source.id, error, stack);
+          await _safeCancel(current.iterator);
+          entries.removeAt(cursor);
           continue;
         }
 
         if (!hasNext) {
-          await _safeCancel(current);
-          iterators.removeAt(cursor);
+          // StreamIterator is already closed once moveNext() returns false.
+          entries.removeAt(cursor);
           continue;
         }
 
-        final track = current.current;
+        final track = current.iterator.current;
         if (seenKeys.add(track.key)) {
           yield track;
           emitted++;
-          cursor = (cursor + 1) % iterators.length;
+          cursor = (cursor + 1) % entries.length;
         }
       }
     } finally {
-      for (final iterator in iterators) {
-        await _safeCancel(iterator);
+      for (final entry in entries) {
+        await _safeCancel(entry.iterator);
       }
     }
   }

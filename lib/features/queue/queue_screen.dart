@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 
 class QueueScreen extends ConsumerWidget {
@@ -70,18 +71,26 @@ class QueueScreen extends ConsumerWidget {
               ),
             )
           : ListView.separated(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(14),
               itemCount: state.queue.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              separatorBuilder: (_, _) => const SizedBox(height: 6),
               itemBuilder: (context, index) {
                 final track = state.queue[index];
                 final isCurrent = index == state.currentIndex;
 
-                return Card(
-                  color: isCurrent ? tokens.surfaceElevated : tokens.surface,
+                return HoverLiftCard(
+                  selected: isCurrent,
+                  borderRadius: 11,
+                  hoverScale: 1.004,
+                  onTap: () => controller.playAt(index),
                   child: ListTile(
                     key: Key('queue-item-$index'),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 2,
+                    ),
                     leading: CircleAvatar(
+                      radius: 17,
                       backgroundColor: isCurrent
                           ? tokens.accent
                           : tokens.surfaceElevated,
@@ -92,7 +101,7 @@ class QueueScreen extends ConsumerWidget {
                         isCurrent && state.isPlaying
                             ? Icons.equalizer_rounded
                             : Icons.music_note_rounded,
-                        size: 20,
+                        size: 18,
                       ),
                     ),
                     title: Text(
@@ -100,6 +109,7 @@ class QueueScreen extends ConsumerWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
+                        fontSize: 13.5,
                         color: isCurrent ? tokens.accent : tokens.textPrimary,
                         fontWeight: isCurrent
                             ? FontWeight.w700
@@ -110,9 +120,9 @@ class QueueScreen extends ConsumerWidget {
                       track.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5),
                     ),
                     trailing: _SourcePill(source: track.source),
-                    onTap: () => controller.playAt(index),
                   ),
                 );
               },

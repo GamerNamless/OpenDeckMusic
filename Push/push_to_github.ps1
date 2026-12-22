@@ -2,6 +2,7 @@ param(
     [string]$CommitMessage = '',
     [switch]$PublishRelease,
     [string]$ReleaseTag = '',
+    [string]$ReleaseNotes = '',
     [switch]$DryRun,
     [switch]$RunChecks
 )
@@ -230,23 +231,37 @@ try {
 
     # Optional: Publish Windows Portable ZIP to GitHub Releases
     if ($PublishRelease) {
-        if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
-            $ReleaseTag = 'v1.0.0'
+        $appVersion = '1.5.0'
+        $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
+        if (Test-Path $pubspecPath) {
+            $verMatch = Select-String -Path $pubspecPath -Pattern '^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+            if ($verMatch) { $appVersion = $verMatch.Matches[0].Groups[1].Value }
         }
-        $zipFile = Join-Path $repoRoot 'Release\installers\OpenDeckMusic-1.0.0-Windows-x64-Portable.zip'
+        if ([string]::IsNullOrWhiteSpace($ReleaseTag)) {
+            $ReleaseTag = "v$appVersion"
+        }
+        $zipFile = Join-Path $repoRoot "Release\installers\OpenDeckMusic-$appVersion-Windows-x64-Portable.zip"
         if (-not (Test-Path $zipFile)) {
             throw "Release ZIP not found: $zipFile. Run Release\installers\Rebuild_Release_Folder.ps1 first."
+        }
+        $notesText = if (-not [string]::IsNullOrWhiteSpace($ReleaseNotes)) {
+            $ReleaseNotes
+        } else {
+            "OpenDeck Music $ReleaseTag Windows x64 Portable Release (Flutter + Pure-Rust DSP)."
         }
         Write-Step "Publishing GitHub Release $ReleaseTag with $zipFile..." 'Cyan'
         $relCheck = Invoke-Native -FilePath 'gh' -Arguments @('release', 'view', $ReleaseTag, '--repo', $slug) -AllowFailure
         if ($relCheck.ExitCode -eq 0) {
             $null = Invoke-Native -FilePath 'gh' -Arguments @('release', 'upload', $ReleaseTag, $zipFile, '--repo', $slug, '--clobber')
+            if (-not [string]::IsNullOrWhiteSpace($ReleaseNotes)) {
+                $null = Invoke-Native -FilePath 'gh' -Arguments @('release', 'edit', $ReleaseTag, '--repo', $slug, '--notes', $notesText)
+            }
         } else {
             $null = Invoke-Native -FilePath 'gh' -Arguments @(
                 'release', 'create', $ReleaseTag, $zipFile,
                 '--repo', $slug,
                 '--title', "OpenDeck Music $ReleaseTag",
-                '--notes', 'OpenDeck Music Windows x64 Portable Release (Flutter + Pure-Rust DSP).'
+                '--notes', $notesText
             )
         }
         Write-Step "Release published: https://github.com/$slug/releases/tag/$ReleaseTag" 'Green'

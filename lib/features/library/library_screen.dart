@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import 'library_controller.dart';
 
@@ -22,7 +23,7 @@ class LibraryScreen extends ConsumerWidget {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
             child: Column(
               children: [
                 TextField(
@@ -30,25 +31,25 @@ class LibraryScreen extends ConsumerWidget {
                   onChanged: filterNotifier.setQuery,
                   decoration: InputDecoration(
                     hintText: 'Поиск по трекам, артистам, альбомам…',
-                    prefixIcon: const Icon(Icons.search_rounded),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
                     filled: true,
                     fillColor: tokens.surface,
                     border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(color: tokens.borderSubtle),
                     ),
                     enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(12),
                       borderSide: BorderSide(color: tokens.borderSubtle),
                     ),
                   ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
+                      horizontal: 12,
+                      vertical: 6,
                     ),
                     child: Column(
                       children: [
@@ -56,7 +57,7 @@ class LibraryScreen extends ConsumerWidget {
                           children: [
                             Icon(
                               Icons.speed_rounded,
-                              size: 20,
+                              size: 18,
                               color: tokens.accent,
                             ),
                             const SizedBox(width: 8),
@@ -67,7 +68,7 @@ class LibraryScreen extends ConsumerWidget {
                                     : 'Фильтр по BPM',
                                 key: const Key('library-bpm-label'),
                                 style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontSize: 14),
+                                    ?.copyWith(fontSize: 13.5),
                               ),
                             ),
                             Switch(
@@ -77,24 +78,31 @@ class LibraryScreen extends ConsumerWidget {
                             ),
                           ],
                         ),
-                        if (filter.bpmFilterEnabled)
-                          RangeSlider(
-                            key: const Key('library-bpm-slider'),
-                            min: 60,
-                            max: 200,
-                            divisions: 28,
-                            values: RangeValues(filter.minBpm, filter.maxBpm),
-                            labels: RangeLabels(
-                              '${filter.minBpm.round()}',
-                              '${filter.maxBpm.round()}',
-                            ),
-                            onChanged: (values) {
-                              filterNotifier.setBpmRange(
-                                values.start,
-                                values.end,
-                              );
-                            },
-                          ),
+                        SmoothExpand(
+                          visible: filter.bpmFilterEnabled,
+                          child: filter.bpmFilterEnabled
+                              ? RangeSlider(
+                                  key: const Key('library-bpm-slider'),
+                                  min: 60,
+                                  max: 200,
+                                  divisions: 28,
+                                  values: RangeValues(
+                                    filter.minBpm,
+                                    filter.maxBpm,
+                                  ),
+                                  labels: RangeLabels(
+                                    '${filter.minBpm.round()}',
+                                    '${filter.maxBpm.round()}',
+                                  ),
+                                  onChanged: (values) {
+                                    filterNotifier.setBpmRange(
+                                      values.start,
+                                      values.end,
+                                    );
+                                  },
+                                )
+                              : const SizedBox.shrink(),
+                        ),
                       ],
                     ),
                   ),

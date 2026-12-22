@@ -1,10 +1,12 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:opendeck_kernel/kernel.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
-/// YouTube Music InnerTube source plugin with built-in heuristic [_filterAds].
+/// YouTube Music InnerTube source plugin with real `SAPISIDHASH` authentication,
+/// recursive InnerTube renderer parsing, and built-in heuristic [_filterAds].
 class YouTubeMusicSource implements MusicSource {
   YouTubeMusicSource({
     required http.Client httpClient,
@@ -15,6 +17,8 @@ class YouTubeMusicSource implements MusicSource {
        _vault = tokenVault;
 
   static const sourceKey = 'youtube';
+  static const _origin = 'https://music.youtube.com';
+  static const _webRemixVersion = '1.20250310.01.00';
 
   static final RegExp _adTitlePattern = RegExp(
     r'(реклама|промо|\bsponsored\b|\bad\s*:|\bpromo\b|\badvertisement\b)',
@@ -74,10 +78,41 @@ class YouTubeMusicSource implements MusicSource {
     );
     if (result == null) return;
 
-    final cookies = result.cookies;
-    final token = result.manualToken ?? '';
+    var cookies = result.cookies?.trim();
+    var token = (result.manualToken ?? '').trim();
+
+    // Strip accidental "Cookie:" or "Bearer " header prefixes.
+    if (cookies != null && cookies.isNotEmpty) {
+      cookies = cookies.replaceFirst(
+        RegExp(r'^cookie\s*:\s*', caseSensitive: false),
+        '',
+      );
+      if (cookies.startsWith('http://') || cookies.startsWith('https://')) {
+        throw StateError(
+          'Вставлен URL вместо Cookie. Откройте music.youtube.com → F12 (DevTools) → '
+          'Network → любой запрос browse → скопируйте заголовок Cookie (содержит SAPISID=...).',
+        );
+      }
+      if (!cookies.contains('=') && cookies.length > 20) {
+        // User pasted a raw Bearer OAuth token into the field.
+        token = cookies.replaceFirst(
+          RegExp(r'^bearer\s+', caseSensitive: false),
+          '',
+        );
+        cookies = null;
+      }
+    }
+    if (token.isNotEmpty) {
+      token = token.replaceFirst(
+        RegExp(r'^bearer\s+', caseSensitive: false),
+        '',
+      );
+    }
+
     if ((cookies == null || cookies.isEmpty) && token.isEmpty) {
-      throw StateError('YouTube Music auth returned neither cookies nor token.');
+      throw StateError(
+        'YouTube Music: вставьте строку Cookie (с SAPISID=...) или OAuth-токен.',
+      );
     }
 
     await _vault.saveSession(
@@ -254,78 +289,197 @@ class YouTubeMusicSource implements MusicSource {
   }
 
   Stream<Map<String, dynamic>> _fetchRawWatchMix() async* {
-    final json = await _postInnerTube('/next', <String, dynamic>{
-      'playlistId': 'RDAMVM',
-      'isAudioOnly': true,
-    });
-    final items = json['tracks'];
-    if (items is List) {
-      for (final item in items.whereType<Map<String, dynamic>>()) {
+    // 1. Real YouTube Music Home feed with continuation pages (no 1-page cap).
+    var yieldedAny = false;
+    final seenVideoIds = <String>{};
+    try {
+      final seenTokens = <String>{};
+      var homeJson = await _postInnerTube('/browse', <String, dynamic>{
+        'browseId': 'FEmusic_home',
+      });
+      while (true) {
+        final homeItems = _extractInnerTubeTracks(homeJson);
+        for (final item in homeItems) {
+          final vid = item['videoId']?.toString();
+          if (vid == null || seenVideoIds.add(vid)) {
+            yieldedAny = true;
+            yield item;
+          }
+        }
+        final cont = _extractContinuationToken(homeJson);
+        if (cont == null || !seenTokens.add(cont)) break;
+        homeJson = await _postInnerTube('/browse', <String, dynamic>{
+          'continuation': cont,
+        });
+      }
+      if (yieldedAny) return;
+    } catch (_) {
+      // Fall through to /next (used by mocks & alternate sessions).
+    }
+
+    // 2. Watch mix (/next) — primary mock path & mix endpoint.
+    try {
+      final nextJson = await _postInnerTube('/next', <String, dynamic>{
+        'playlistId': 'RDAMVM',
+        'isAudioOnly': true,
+      });
+      final nextItems = _extractInnerTubeTracks(nextJson);
+      for (final item in nextItems) {
+        yieldedAny = true;
         yield item;
+      }
+      if (yieldedAny) return;
+    } catch (error) {
+      if (!yieldedAny) {
+        // Try Charts fallback before propagating error.
+        try {
+          final chartsJson = await _postInnerTube('/browse', <String, dynamic>{
+            'browseId': 'FEmusic_charts',
+          });
+          final chartItems = _extractInnerTubeTracks(chartsJson);
+          if (chartItems.isNotEmpty) {
+            for (final item in chartItems) {
+              yield item;
+            }
+            return;
+          }
+        } catch (_) {
+          rethrow;
+        }
+        rethrow;
       }
     }
   }
 
   @override
   Stream<Track> getLiked() async* {
-    final json = await _postInnerTube('/browse', <String, dynamic>{
+    final seenIds = <String>{};
+    final seenTokens = <String>{};
+    var json = await _postInnerTube('/browse', <String, dynamic>{
       'browseId': 'FEmusic_liked_videos',
     });
-    final items = json['tracks'];
-    if (items is List) {
-      await for (final track in _filterAds(
-        Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
-      )) {
-        yield track.copyWith(isLiked: true);
+
+    while (true) {
+      final items = _extractInnerTubeTracks(json);
+      await for (final track in _filterAds(Stream.fromIterable(items))) {
+        if (seenIds.add(track.sourceId)) {
+          yield track.copyWith(isLiked: true);
+        }
       }
+      final continuation = _extractContinuationToken(json);
+      if (continuation == null || !seenTokens.add(continuation)) break;
+      json = await _postInnerTube('/browse', <String, dynamic>{
+        'continuation': continuation,
+      });
     }
   }
 
   @override
   Future<List<Playlist>> getUserPlaylists() async {
-    final json = await _postInnerTube('/browse', <String, dynamic>{
+    final playlists = <Playlist>[];
+    final seenIds = <String>{};
+    final seenTokens = <String>{};
+    var json = await _postInnerTube('/browse', <String, dynamic>{
       'browseId': 'FEmusic_liked_playlists',
     });
-    final raw = json['playlists'];
-    if (raw is! List) return const <Playlist>[];
-    return raw.whereType<Map<String, dynamic>>().map((pl) {
-      return Playlist(
-        id: (pl['playlistId'] as String?) ?? '',
-        source: id,
-        name: (pl['title'] as String?) ?? 'YouTube Mix',
-        coverUrl: _extractThumbnail(pl),
-      );
-    }).toList();
+
+    while (true) {
+      for (final pl in _extractInnerTubePlaylists(json)) {
+        if (seenIds.add(pl.id)) playlists.add(pl);
+      }
+      final continuation = _extractContinuationToken(json);
+      if (continuation == null || !seenTokens.add(continuation)) break;
+      json = await _postInnerTube('/browse', <String, dynamic>{
+        'continuation': continuation,
+      });
+    }
+    return playlists;
   }
 
   @override
   Future<Playlist> getPlaylist(String playlistId) async {
-    final json = await _postInnerTube('/browse', <String, dynamic>{
+    var json = await _postInnerTube('/browse', <String, dynamic>{
       'browseId': playlistId.startsWith('VL') ? playlistId : 'VL$playlistId',
     });
-    final rawTracks = json['tracks'] as List? ?? const [];
-    final tracks = await _filterAds(
-      Stream.fromIterable(rawTracks.whereType<Map<String, dynamic>>()),
-    ).toList();
+    final headerTitle =
+        (json['title'] as String?) ??
+        _extractFirstText(json['header']) ??
+        'Плейлист YouTube Music';
+
+    final allTracks = <Track>[];
+    final seenIds = <String>{};
+    final seenTokens = <String>{};
+
+    while (true) {
+      final rawTracks = _extractInnerTubeTracks(json);
+      final page = await _filterAds(Stream.fromIterable(rawTracks)).toList();
+      for (final t in page) {
+        if (seenIds.add(t.sourceId)) allTracks.add(t);
+      }
+      final continuation = _extractContinuationToken(json);
+      if (continuation == null || !seenTokens.add(continuation)) break;
+      json = await _postInnerTube('/browse', <String, dynamic>{
+        'continuation': continuation,
+      });
+    }
+
     return Playlist(
       id: playlistId,
       source: id,
-      name: (json['title'] as String?) ?? 'Плейлист YouTube Music',
-      tracks: tracks,
+      name: headerTitle,
+      tracks: allTracks,
     );
+  }
+
+  static String? _extractContinuationToken(dynamic node) {
+    if (node is Map) {
+      final nextCont = node['nextContinuationData'];
+      if (nextCont is Map && nextCont['continuation'] is String) {
+        final token = (nextCont['continuation'] as String).trim();
+        if (token.isNotEmpty) return token;
+      }
+      final cmd = node['continuationCommand'];
+      if (cmd is Map && cmd['token'] is String) {
+        final token = (cmd['token'] as String).trim();
+        if (token.isNotEmpty) return token;
+      }
+      for (final value in node.values) {
+        final found = _extractContinuationToken(value);
+        if (found != null) return found;
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        final found = _extractContinuationToken(item);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   @override
   Future<List<Track>> search(String query) async {
     if (query.trim().isEmpty) return const <Track>[];
-    final json = await _postInnerTube('/search', <String, dynamic>{
+    final all = <Track>[];
+    final seenIds = <String>{};
+    final seenTokens = <String>{};
+    var json = await _postInnerTube('/search', <String, dynamic>{
       'query': query.trim(),
       'params': 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D',
     });
-    final raw = json['tracks'] as List? ?? const [];
-    return _filterAds(
-      Stream.fromIterable(raw.whereType<Map<String, dynamic>>()),
-    ).toList();
+
+    for (var page = 0; page < 3; page++) {
+      final raw = _extractInnerTubeTracks(json);
+      final parsed = await _filterAds(Stream.fromIterable(raw)).toList();
+      for (final t in parsed) {
+        if (seenIds.add(t.sourceId)) all.add(t);
+      }
+      final cont = _extractContinuationToken(json);
+      if (cont == null || !seenTokens.add(cont)) break;
+      json = await _postInnerTube('/search', <String, dynamic>{
+        'continuation': cont,
+      });
+    }
+    return all;
   }
 
   @override
@@ -367,24 +521,36 @@ class YouTubeMusicSource implements MusicSource {
           'Audio-only playback is not allowed for this item.',
         );
       }
-      final formats =
-          json['streamingData']?['adaptiveFormats'] as List? ?? const [];
-      final audioFormats = formats
-          .whereType<Map<String, dynamic>>()
-          .where(
-            (f) =>
-                (f['mimeType'] as String? ?? '').startsWith('audio/') &&
-                f['url'] is String,
-          )
-          .toList()
-        ..sort(
-          (a, b) =>
-              ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0),
+      final direct = _pickBestAudioFormatUrl(json);
+      if (direct != null) {
+        return DirectStreamSource(Uri.parse(direct));
+      }
+
+      // Real WEB_REMIX often returns signatureCipher instead of direct `url`;
+      // retry with IOS InnerTube client which exposes direct audio stream URLs.
+      final iosJson = await _postInnerTube(
+        '/player',
+        <String, dynamic>{'videoId': videoId},
+        clientOverride: const <String, dynamic>{
+          'clientName': 'IOS',
+          'clientVersion': '19.45.4',
+          'deviceModel': 'iPhone16,2',
+          'hl': 'ru',
+          'gl': 'RU',
+        },
+        clientNameHeader: '5',
+        clientVersionHeader: '19.45.4',
+      );
+      if (!_hasAllowedAudioPlayback(iosJson)) {
+        return const UnavailablePlaybackSource(
+          'Audio-only playback is not allowed for this item.',
         );
-      if (audioFormats.isEmpty) {
+      }
+      final iosUrl = _pickBestAudioFormatUrl(iosJson);
+      if (iosUrl == null) {
         return const UnavailablePlaybackSource('No direct audio stream URL.');
       }
-      return DirectStreamSource(Uri.parse(audioFormats.first['url'] as String));
+      return DirectStreamSource(Uri.parse(iosUrl));
     } catch (error) {
       return UnavailablePlaybackSource(
         'YouTube Music playback resolution failed: $error',
@@ -392,48 +558,444 @@ class YouTubeMusicSource implements MusicSource {
     }
   }
 
+  static String? _pickBestAudioFormatUrl(Map<String, dynamic> json) {
+    final formats =
+        json['streamingData']?['adaptiveFormats'] as List? ?? const [];
+    final audioFormats = formats
+        .whereType<Map<String, dynamic>>()
+        .where(
+          (f) =>
+              (f['mimeType'] as String? ?? '').startsWith('audio/') &&
+              f['url'] is String &&
+              (f['url'] as String).isNotEmpty,
+        )
+        .toList()
+      ..sort(
+        (a, b) =>
+            ((b['bitrate'] as num?) ?? 0).compareTo((a['bitrate'] as num?) ?? 0),
+      );
+    if (audioFormats.isEmpty) return null;
+    return audioFormats.first['url'] as String;
+  }
+
+  /// Extracts normalized track maps from either simplified mock payloads
+  /// (`json['tracks']`) or real YouTube Music InnerTube renderer trees.
+  static List<Map<String, dynamic>> extractInnerTubeTracks(
+    Map<String, dynamic> root,
+  ) => _extractInnerTubeTracks(root);
+
+  static List<Map<String, dynamic>> _extractInnerTubeTracks(
+    Map<String, dynamic> root,
+  ) {
+    final direct = root['tracks'];
+    if (direct is List) {
+      return direct.whereType<Map<String, dynamic>>().toList();
+    }
+
+    final results = <Map<String, dynamic>>[];
+    final seenVideoIds = <String>{};
+
+    void walk(dynamic node) {
+      if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+        return;
+      }
+      if (node is! Map) return;
+
+      final responsive = node['musicResponsiveListItemRenderer'];
+      if (responsive is Map<String, dynamic>) {
+        final parsed = _parseResponsiveListItem(responsive);
+        if (parsed != null && seenVideoIds.add(parsed['videoId'] as String)) {
+          results.add(parsed);
+        }
+        return;
+      }
+
+      final panel = node['playlistPanelVideoRenderer'];
+      if (panel is Map<String, dynamic>) {
+        final parsed = _parsePanelVideoItem(panel);
+        if (parsed != null && seenVideoIds.add(parsed['videoId'] as String)) {
+          results.add(parsed);
+        }
+        return;
+      }
+
+      final twoRow = node['musicTwoRowItemRenderer'];
+      if (twoRow is Map<String, dynamic>) {
+        final parsed = _parseTwoRowTrackItem(twoRow);
+        if (parsed != null && seenVideoIds.add(parsed['videoId'] as String)) {
+          results.add(parsed);
+        }
+        return;
+      }
+
+      for (final value in node.values) {
+        walk(value);
+      }
+    }
+
+    walk(root);
+    return results;
+  }
+
+  static Map<String, dynamic>? _parseResponsiveListItem(
+    Map<String, dynamic> item,
+  ) {
+    final watchEndpoint = _findWatchEndpoint(item);
+    final videoId =
+        (item['playlistItemData']?['videoId'] as String?) ??
+        (watchEndpoint?['videoId'] as String?);
+    if (videoId == null || videoId.isEmpty) return null;
+
+    final flexCols = item['flexColumns'] as List? ?? const [];
+    final title = _extractFlexColumnText(flexCols, 0);
+    if (title == null || title.isEmpty) return null;
+
+    final metaRuns = <Map<String, dynamic>>[];
+    for (var i = 1; i < flexCols.length; i++) {
+      metaRuns.addAll(_extractFlexColumnRuns(flexCols, i));
+    }
+    final fixedCols = item['fixedColumns'] as List? ?? const [];
+    for (var i = 0; i < fixedCols.length; i++) {
+      final renderer = fixedCols[i] is Map
+          ? (fixedCols[i] as Map)['musicResponsiveListItemFixedColumnRenderer']
+          : null;
+      final textMap = renderer is Map ? renderer['text'] : null;
+      final runs = textMap is Map ? textMap['runs'] : null;
+      if (runs is List) {
+        metaRuns.addAll(runs.whereType<Map<String, dynamic>>());
+      }
+    }
+
+    final meta = _parseMetadataRuns(metaRuns);
+    final videoType =
+        watchEndpoint?['watchEndpointMusicSupportedConfigs']
+            ?['watchEndpointMusicConfig']?['musicVideoType']
+        as String?;
+    final thumbnails =
+        item['thumbnail']?['musicThumbnailRenderer']?['thumbnail']?['thumbnails'];
+
+    return <String, dynamic>{
+      'videoId': videoId,
+      'title': title,
+      'videoType': videoType ?? 'MUSIC_VIDEO_TYPE_ATV',
+      'artists': meta.artists.map((name) => {'name': name}).toList(),
+      'album': {'name': meta.album ?? 'Single'},
+      if (meta.duration != null) 'duration': meta.duration,
+      if (thumbnails is List) 'thumbnails': thumbnails,
+    };
+  }
+
+  static Map<String, dynamic>? _parsePanelVideoItem(Map<String, dynamic> item) {
+    final videoId = item['videoId'] as String?;
+    final title = _joinRuns(item['title']?['runs']);
+    if (videoId == null || videoId.isEmpty || title.isEmpty) return null;
+
+    final bylineRuns =
+        (item['longBylineText']?['runs'] as List? ??
+                item['shortBylineText']?['runs'] as List? ??
+                const [])
+            .whereType<Map<String, dynamic>>()
+            .toList();
+    final meta = _parseMetadataRuns(bylineRuns);
+    final duration = _joinRuns(item['lengthText']?['runs']);
+    final watchEndpoint = _findWatchEndpoint(item);
+    final videoType =
+        watchEndpoint?['watchEndpointMusicSupportedConfigs']
+            ?['watchEndpointMusicConfig']?['musicVideoType']
+        as String?;
+    final thumbnails = item['thumbnail']?['thumbnails'];
+
+    return <String, dynamic>{
+      'videoId': videoId,
+      'title': title,
+      'videoType': videoType ?? 'MUSIC_VIDEO_TYPE_ATV',
+      'artists': meta.artists.map((name) => {'name': name}).toList(),
+      'album': {'name': meta.album ?? 'Single'},
+      if (duration.isNotEmpty) 'duration': duration,
+      if (thumbnails is List) 'thumbnails': thumbnails,
+    };
+  }
+
+  static Map<String, dynamic>? _parseTwoRowTrackItem(
+    Map<String, dynamic> item,
+  ) {
+    final watchEndpoint = item['navigationEndpoint']?['watchEndpoint'];
+    if (watchEndpoint is! Map<String, dynamic>) return null;
+    final videoId = watchEndpoint['videoId'] as String?;
+    final title = _joinRuns(item['title']?['runs']);
+    if (videoId == null || videoId.isEmpty || title.isEmpty) return null;
+
+    final subRuns = (item['subtitle']?['runs'] as List? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final meta = _parseMetadataRuns(subRuns);
+    final videoType =
+        watchEndpoint['watchEndpointMusicSupportedConfigs']
+            ?['watchEndpointMusicConfig']?['musicVideoType']
+        as String?;
+    final thumbnails =
+        item['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']
+            ?['thumbnails'];
+
+    return <String, dynamic>{
+      'videoId': videoId,
+      'title': title,
+      'videoType': videoType ?? 'MUSIC_VIDEO_TYPE_ATV',
+      'artists': meta.artists.map((name) => {'name': name}).toList(),
+      'album': {'name': meta.album ?? 'Single'},
+      if (meta.duration != null) 'duration': meta.duration,
+      if (thumbnails is List) 'thumbnails': thumbnails,
+    };
+  }
+
+  List<Playlist> _extractInnerTubePlaylists(Map<String, dynamic> root) {
+    final raw = root['playlists'];
+    if (raw is List) {
+      return raw.whereType<Map<String, dynamic>>().map((pl) {
+        return Playlist(
+          id: (pl['playlistId'] as String?) ?? '',
+          source: id,
+          name: (pl['title'] as String?) ?? 'YouTube Mix',
+          coverUrl: _extractThumbnail(pl),
+        );
+      }).toList();
+    }
+
+    final playlists = <Playlist>[];
+    final seenIds = <String>{};
+
+    void walk(dynamic node) {
+      if (node is List) {
+        for (final item in node) {
+          walk(item);
+        }
+        return;
+      }
+      if (node is! Map) return;
+
+      final twoRow = node['musicTwoRowItemRenderer'];
+      if (twoRow is Map<String, dynamic>) {
+        final browseId =
+            twoRow['navigationEndpoint']?['browseEndpoint']?['browseId']
+                as String?;
+        final title = _joinRuns(twoRow['title']?['runs']);
+        if (browseId != null &&
+            (browseId.startsWith('VL') || browseId.startsWith('MPREb_')) &&
+            title.isNotEmpty &&
+            seenIds.add(browseId)) {
+          final thumbs =
+              twoRow['thumbnailRenderer']?['musicThumbnailRenderer']
+                  ?['thumbnail']?['thumbnails'];
+          String? cover;
+          if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
+            cover = (thumbs.last as Map)['url'] as String?;
+          }
+          playlists.add(
+            Playlist(id: browseId, source: id, name: title, coverUrl: cover),
+          );
+        }
+        return;
+      }
+
+      for (final value in node.values) {
+        walk(value);
+      }
+    }
+
+    walk(root);
+    return playlists;
+  }
+
+  static Map<String, dynamic>? _findWatchEndpoint(Map<String, dynamic> node) {
+    if (node['watchEndpoint'] is Map<String, dynamic>) {
+      return node['watchEndpoint'] as Map<String, dynamic>;
+    }
+    for (final value in node.values) {
+      if (value is Map<String, dynamic>) {
+        final found = _findWatchEndpoint(value);
+        if (found != null) return found;
+      } else if (value is List) {
+        for (final item in value) {
+          if (item is Map<String, dynamic>) {
+            final found = _findWatchEndpoint(item);
+            if (found != null) return found;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  static String? _extractFlexColumnText(List<dynamic> flexCols, int index) {
+    final runs = _extractFlexColumnRuns(flexCols, index);
+    if (runs.isEmpty) return null;
+    return _joinRuns(runs);
+  }
+
+  static List<Map<String, dynamic>> _extractFlexColumnRuns(
+    List<dynamic> flexCols,
+    int index,
+  ) {
+    if (index < 0 || index >= flexCols.length) return const [];
+    final col = flexCols[index];
+    if (col is! Map) return const [];
+    final renderer = col['musicResponsiveListItemFlexColumnRenderer'];
+    if (renderer is! Map) return const [];
+    final runs = renderer['text']?['runs'];
+    if (runs is! List) return const [];
+    return runs.whereType<Map<String, dynamic>>().toList();
+  }
+
+  static ({List<String> artists, String? album, String? duration})
+  _parseMetadataRuns(List<Map<String, dynamic>> runs) {
+    final artists = <String>[];
+    String? album;
+    String? duration;
+    final durationRe = RegExp(r'^\d{1,2}:\d{2}(:\d{2})?$');
+    final viewsRe = RegExp(
+      r'(views|plays|просмотр|прослушив|song|трек|video|видео)',
+      caseSensitive: false,
+    );
+
+    for (final run in runs) {
+      final text = (run['text'] as String?)?.trim() ?? '';
+      if (text.isEmpty || text == '•' || text == ',' || text == '&') continue;
+      if (durationRe.hasMatch(text)) {
+        duration = text;
+        continue;
+      }
+      if (viewsRe.hasMatch(text)) continue;
+
+      final browseId =
+          run['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+      if (browseId != null && browseId.startsWith('MPREb_')) {
+        album ??= text;
+      } else if (browseId != null && browseId.startsWith('UC')) {
+        artists.add(text);
+      } else if (artists.isEmpty) {
+        artists.add(text);
+      } else {
+        album ??= text;
+      }
+    }
+
+    return (artists: artists, album: album, duration: duration);
+  }
+
+  static String _joinRuns(dynamic runs) {
+    if (runs is! List) return '';
+    return runs
+        .whereType<Map>()
+        .map((r) => (r['text'] as String?) ?? '')
+        .join()
+        .trim();
+  }
+
+  static String? _extractFirstText(dynamic node) {
+    if (node is Map) {
+      if (node['title'] is Map && node['title']['runs'] is List) {
+        final t = _joinRuns(node['title']['runs']);
+        if (t.isNotEmpty) return t;
+      }
+      for (final value in node.values) {
+        final found = _extractFirstText(value);
+        if (found != null && found.isNotEmpty) return found;
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        final found = _extractFirstText(item);
+        if (found != null && found.isNotEmpty) return found;
+      }
+    }
+    return null;
+  }
+
+  /// Computes Google's `SAPISIDHASH` header from a YouTube Music `Cookie` string.
+  static String? buildSapisidHash(String cookies, {int? timestampSeconds}) {
+    final match = RegExp(
+      r'(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID|__Secure-1PAPISID)=([^;\s]+)',
+    ).firstMatch(cookies);
+    final sapisid = match?.group(1)?.trim();
+    if (sapisid == null || sapisid.isEmpty) return null;
+
+    final ts = timestampSeconds ?? (DateTime.now().millisecondsSinceEpoch ~/ 1000);
+    final digest = sha1.convert(utf8.encode('$ts $sapisid $_origin')).toString();
+    return 'SAPISIDHASH ${ts}_$digest';
+  }
+
   Future<Map<String, dynamic>> _postInnerTube(
     String path,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    Map<String, dynamic>? clientOverride,
+    String clientNameHeader = '67',
+    String clientVersionHeader = _webRemixVersion,
+  }) async {
     final session = await _vault.readSession(id);
     if (session == null) {
       throw StateError('YouTube Music is not authenticated.');
     }
+
+    final cookies = session.cookies;
+    final sapisidAuth = cookies != null && cookies.isNotEmpty
+        ? buildSapisidHash(cookies)
+        : null;
+
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
-      'X-YouTube-Client-Name': '67',
-      'X-YouTube-Client-Version': '1.20260101.01.00',
-      if (session.cookies != null && session.cookies!.isNotEmpty)
-        'Cookie': session.cookies!,
-      if (session.accessToken.isNotEmpty)
+      'Origin': _origin,
+      'Referer': '$_origin/',
+      'X-Origin': _origin,
+      'X-Goog-AuthUser': '0',
+      'X-YouTube-Client-Name': clientNameHeader,
+      'X-YouTube-Client-Version': clientVersionHeader,
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+      if (cookies != null && cookies.isNotEmpty) 'Cookie': cookies,
+      if (sapisidAuth != null)
+        'Authorization': sapisidAuth
+      else if (session.accessToken.isNotEmpty)
         'Authorization': 'Bearer ${session.accessToken}',
     };
 
     final body = <String, dynamic>{
-      'context': const <String, dynamic>{
-        'client': <String, dynamic>{
-          'clientName': 'WEB_REMIX',
-          'clientVersion': '1.20260101.01.00',
-        },
+      'context': <String, dynamic>{
+        'client':
+            clientOverride ??
+            const <String, dynamic>{
+              'clientName': 'WEB_REMIX',
+              'clientVersion': _webRemixVersion,
+              'hl': 'ru',
+              'gl': 'RU',
+            },
       },
       ...payload,
     };
 
-    final uri = Uri.parse('$baseUrl$path');
+    final uri = Uri.parse('$baseUrl$path?prettyPrint=false');
     final response = await _http.post(
       uri,
       headers: headers,
       body: jsonEncode(body),
     );
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw http.ClientException(
+        'YouTube Music отклонил авторизацию (HTTP ${response.statusCode}). '
+        'Обновите Cookie с SAPISID из music.youtube.com.',
+        uri,
+      );
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException(
         'YouTube Music API error (${response.statusCode})',
         uri,
       );
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
   }
 }
 
@@ -451,7 +1013,7 @@ class YouTubeMusicSourcePlugin implements Plugin {
   String get id => pluginId;
 
   @override
-  String get version => '0.1.0';
+  String get version => '0.2.0';
 
   @override
   Future<void> apply(AppContext ctx) async {

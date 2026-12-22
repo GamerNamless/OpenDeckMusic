@@ -12,8 +12,8 @@
    и пушит весь исходный код в ветку main.
 
 2. Publish_Release_To_GitHub.bat
-   Двойной клик -> пушит код и дополнительно публикует GitHub Release (например v1.0.0)
-   с прикреплённым портативным архивом из Release\installers\OpenDeckMusic-1.0.0-Windows-x64-Portable.zip,
+   Двойной клик -> пушит код и дополнительно публикует GitHub Release (например v1.5.0)
+   с прикреплённым портативным архивом из Release\installers\OpenDeckMusic-1.5.0-Windows-x64-Portable.zip,
    чтобы встроенная проверка обновлений в Настройках видела актуальный релиз.
 
 3. push_config.json

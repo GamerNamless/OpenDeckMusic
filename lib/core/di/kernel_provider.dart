@@ -17,6 +17,7 @@ import 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
 
 import '../../features/auth/secure_token_vault.dart';
 import '../logging/app_logger.dart';
+import '../plugins/plugin_catalog.dart';
 
 /// Descriptor of a plugin declared in the active YAML profile for Settings UI.
 @immutable
@@ -312,14 +313,20 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
       StubProbePlugin.serviceName,
     );
 
+    final orderedIds = <String>[
+      for (final entry in _profile!.plugins) entry.id,
+      for (final builtInId in PluginCatalog.allBuiltInIds)
+        if (!_profile!.plugins.any((e) => e.id == builtInId)) builtInId,
+    ];
+
     final plugins = [
-      for (final entry in _profile!.plugins)
+      for (final id in orderedIds)
         ManagedPluginInfo(
-          id: entry.id,
-          isMounted: manager.isMounted(entry.id),
-          isRegistered: registry.has(entry.id),
-          version: manager.getPlugin(entry.id)?.version,
-          config: _effectiveConfigFor(entry.id),
+          id: id,
+          isMounted: manager.isMounted(id),
+          isRegistered: registry.has(id),
+          version: manager.getPlugin(id)?.version,
+          config: _effectiveConfigFor(id),
         ),
     ];
 

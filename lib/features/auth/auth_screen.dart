@@ -1,7 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
+import 'package:opendeck_plugin_music_source_spotify/music_source_spotify.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/di/kernel_provider.dart';
 import '../../core/theme/app_theme.dart';
 import 'auth_controller.dart';
 import 'platform_auth_presenter.dart';
@@ -132,14 +136,7 @@ class _AuthServiceCard extends ConsumerWidget {
                 else
                   FilledButton(
                     key: Key('auth-action-${service.sourceId}'),
-                    onPressed: () {
-                      final presenter = ref.read(
-                        authPresenterFactoryProvider,
-                      )(context);
-                      ref
-                          .read(authControllerProvider.notifier)
-                          .connect(service.sourceId, presenter);
-                    },
+                    onPressed: () => _handleConnect(context, ref),
                     child: const Text('Подключить'),
                   ),
               ],
@@ -171,6 +168,178 @@ class _AuthServiceCard extends ConsumerWidget {
     );
   }
 
+  Future<void> _handleConnect(BuildContext context, WidgetRef ref) async {
+    final presenter = ref.read(authPresenterFactoryProvider)(context);
+
+    // For real Spotify PKCE flow on desktop/mobile: ensure a valid Spotify
+    // Developer Client ID is configured before launching Spotify OAuth.
+    if (service.sourceId == SpotifyMusicSource.sourceKey &&
+        presenter is PlatformAuthPresenter) {
+      final kernel = await ref.read(kernelProvider.future);
+      final source = MusicSourceCatalog(kernel.context).findById('spotify');
+      if (source is SpotifyMusicSource && !source.hasCustomClientId) {
+        if (!context.mounted) return;
+        final setup = await _showSpotifySetupDialog(context);
+        if (setup == null || !context.mounted) return;
+        if (setup.manualToken != null && setup.manualToken!.isNotEmpty) {
+          await ref
+              .read(authControllerProvider.notifier)
+              .connect(
+                service.sourceId,
+                _DirectTokenAuthPresenter(setup.manualToken!),
+              );
+          return;
+        }
+        if (setup.clientId != null && setup.clientId!.isNotEmpty) {
+          final vault = ref.read(tokenVaultProvider);
+          await vault.saveSession(
+            SpotifyMusicSource.clientIdVaultKey,
+            AuthSession(accessToken: setup.clientId!),
+          );
+          await ref
+              .read(kernelProvider.notifier)
+              .updatePluginConfig(
+                SpotifyMusicSourcePlugin.pluginId,
+                {'clientId': setup.clientId!},
+              );
+        }
+      }
+    }
+
+    if (!context.mounted) return;
+    await ref
+        .read(authControllerProvider.notifier)
+        .connect(service.sourceId, presenter);
+  }
+
+  Future<({String? clientId, String? manualToken})?> _showSpotifySetupDialog(
+    BuildContext context,
+  ) async {
+    final clientCtrl = TextEditingController();
+    final tokenCtrl = TextEditingController();
+    var useManualToken = false;
+    try {
+      return await showDialog<({String? clientId, String? manualToken})?>(
+        context: context,
+        builder: (dialogCtx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Настройка Spotify PKCE'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Spotify требует Client ID вашего приложения (бесплатно в Spotify Developer Dashboard, без client_secret):',
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '1. Откройте developer.spotify.com/dashboard → Create App.\n'
+                    '2. В Redirect URIs добавьте точно эту ссылку:',
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: SelectableText(
+                          SpotifyMusicSource.defaultCallbackUri,
+                          style: TextStyle(
+                            fontFamily: 'Consolas',
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Скопировать Redirect URI',
+                        onPressed: () {
+                          Clipboard.setData(
+                            const ClipboardData(
+                              text: SpotifyMusicSource.defaultCallbackUri,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => launchUrl(
+                        Uri.parse('https://developer.spotify.com/dashboard'),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('Открыть Spotify Dashboard'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (!useManualToken)
+                    TextField(
+                      controller: clientCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Spotify Client ID (32 символа)',
+                        border: OutlineInputBorder(),
+                      ),
+                    )
+                  else
+                    TextField(
+                      controller: tokenCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Spotify Bearer access_token',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () => setDialogState(
+                      () => useManualToken = !useManualToken,
+                    ),
+                    child: Text(
+                      useManualToken
+                          ? 'Использовать Client ID (PKCE)'
+                          : 'Или вставить готовый Bearer-токен вручную',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(null),
+                child: const Text('Отмена'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (useManualToken) {
+                    final tok = tokenCtrl.text.trim();
+                    if (tok.isEmpty) return;
+                    Navigator.of(dialogCtx).pop((
+                      clientId: null,
+                      manualToken: tok,
+                    ));
+                  } else {
+                    final cid = clientCtrl.text.trim();
+                    if (cid.isEmpty) return;
+                    Navigator.of(dialogCtx).pop((
+                      clientId: cid,
+                      manualToken: null,
+                    ));
+                  }
+                },
+                child: const Text('Продолжить'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      clientCtrl.dispose();
+      tokenCtrl.dispose();
+    }
+  }
+
   static String _capabilityLabel(PluginCapability capability) =>
       switch (capability) {
         PluginCapability.recommendations => 'Волна',
@@ -182,4 +351,13 @@ class _AuthServiceCard extends ConsumerWidget {
         PluginCapability.remoteControl => 'Connect',
         PluginCapability.localFiles => 'Локально',
       };
+}
+
+class _DirectTokenAuthPresenter implements AuthPresenter {
+  const _DirectTokenAuthPresenter(this.token);
+  final String token;
+
+  @override
+  Future<AuthResult?> presentAuth(AuthRequest request) async =>
+      AuthResult(manualToken: token);
 }

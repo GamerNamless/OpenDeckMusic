@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
@@ -79,6 +81,120 @@ void main() {
         source.capabilities.contains(PluginCapability.directStream),
         isFalse,
       );
+    });
+
+    test('cascades recommendations via /me/top/tracks and auto-refreshes expired token on HTTP 401',
+        () async {
+      final vault = InMemoryTokenVault();
+      await vault.saveSession(
+        'spotify',
+        const AuthSession(
+          accessToken: 'expired_tok',
+          refreshToken: 'valid_refresh_tok',
+        ),
+      );
+
+      var refreshed = false;
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/api/token') {
+          refreshed = true;
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fresh_tok',
+              'expires_in': 3600,
+            }),
+            200,
+          );
+        }
+        if (request.headers['Authorization'] == 'Bearer expired_tok') {
+          return http.Response('Unauthorized', 401);
+        }
+        if (request.url.path == '/v1/me/top/tracks') {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                _validSpotifyTrack(1, previewUrl: 'https://p.scdn.co/prev/1'),
+                _validSpotifyTrack(2, previewUrl: 'https://p.scdn.co/prev/2'),
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final source = SpotifyMusicSource(httpClient: mockClient, tokenVault: vault);
+      final tracks = await source.getRecommendations().toList();
+      expect(refreshed, isTrue);
+      expect(tracks.length, 2);
+      expect(tracks.first.title, 'Spotify Track 1');
+      expect((await vault.readSession('spotify'))?.accessToken, 'fresh_tok');
+    });
+
+    test('paginates ALL liked tracks and playlist tracks across next URLs without 50/100 cap',
+        () async {
+      final vault = InMemoryTokenVault();
+      await vault.saveSession('spotify', const AuthSession(accessToken: 'tok'));
+
+      final mockClient = MockClient((request) async {
+        final url = request.url.toString();
+        if (url.contains('/me/tracks') && !url.contains('offset=50')) {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                for (var i = 1; i <= 50; i++) {'track': _validSpotifyTrack(i)},
+              ],
+              'next': 'https://api.spotify.com/v1/me/tracks?offset=50&limit=50',
+            }),
+            200,
+          );
+        }
+        if (url.contains('/me/tracks') && url.contains('offset=50')) {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                for (var i = 51; i <= 85; i++) {'track': _validSpotifyTrack(i)},
+              ],
+              'next': null,
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/v1/playlists/pl1') {
+          return http.Response(
+            jsonEncode({
+              'name': 'Big Spotify Playlist',
+              'tracks': {
+                'items': [
+                  for (var i = 1; i <= 100; i++) {'track': _validSpotifyTrack(i)},
+                ],
+                'next': 'https://api.spotify.com/v1/playlists/pl1/tracks?offset=100',
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/v1/playlists/pl1/tracks') {
+          return http.Response(
+            jsonEncode({
+              'items': [
+                for (var i = 101; i <= 140; i++)
+                  {'track': _validSpotifyTrack(i)},
+              ],
+              'next': null,
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final source = SpotifyMusicSource(httpClient: mockClient, tokenVault: vault);
+      final liked = await source.getLiked().toList();
+      expect(liked.length, 85);
+
+      final pl = await source.getPlaylist('pl1');
+      expect(pl.tracks.length, 140);
     });
   });
 }

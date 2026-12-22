@@ -63,6 +63,8 @@ abstract interface class PlayerService {
   static const serviceName = 'player:service';
 
   Duration get currentPosition;
+  double get volume;
+  double get speed;
   PlayerSnapshot get currentState;
   Stream<PlayerSnapshot> get onStateChanged;
 
@@ -77,6 +79,8 @@ abstract interface class PlayerService {
   Future<void> pause();
   Future<void> resume();
   Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
+  Future<void> setSpeed(double speed);
   Future<void> stop();
   Future<void> dispose();
 }
@@ -86,6 +90,8 @@ class FakePlayerService implements PlayerService {
   final StreamController<PlayerSnapshot> _controller =
       StreamController<PlayerSnapshot>.broadcast();
   PlayerSnapshot _state = const PlayerSnapshot();
+  double _volume = 1.0;
+  double _speed = 1.0;
   bool _disposed = false;
 
   Future<void> Function()? _onSkipNext;
@@ -97,6 +103,12 @@ class FakePlayerService implements PlayerService {
 
   @override
   Duration get currentPosition => _state.position;
+
+  @override
+  double get volume => _volume;
+
+  @override
+  double get speed => _speed;
 
   @override
   PlayerSnapshot get currentState => _state;
@@ -181,6 +193,16 @@ class FakePlayerService implements PlayerService {
   @override
   Future<void> seek(Duration position) async {
     _emit(_state.copyWith(position: position));
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume.clamp(0.0, 1.0);
+  }
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    _speed = speed.clamp(0.25, 3.0);
   }
 
   @override

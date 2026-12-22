@@ -19,12 +19,18 @@ class SpotifyMusicSource implements MusicSource {
     this.filterAdsEnabled = true,
     this.baseUrl = 'https://api.spotify.com/v1',
     this.accountsBaseUrl = 'https://accounts.spotify.com',
-    this.clientId = 'opendeck-music-pkce-client',
-    this.defaultRedirectUri = 'http://127.0.0.1/callback',
+    this.clientId = placeholderClientId,
+    this.defaultRedirectUri = defaultCallbackUri,
   }) : _http = httpClient,
        _vault = tokenVault;
 
   static const sourceKey = 'spotify';
+  static const placeholderClientId = 'opendeck-music-pkce-client';
+  static const defaultCallbackUri = 'http://127.0.0.1:43821/callback';
+  static const clientIdVaultKey = 'spotify_client_id';
+
+  bool get hasCustomClientId =>
+      clientId.trim().isNotEmpty && clientId.trim() != placeholderClientId;
 
   final http.Client _http;
   final TokenVault _vault;
@@ -75,7 +81,7 @@ class SpotifyMusicSource implements MusicSource {
         'code_challenge': pkce.codeChallenge,
         'state': pkce.state,
         'scope':
-            'user-library-read user-library-modify playlist-read-private user-read-playback-state user-modify-playback-state',
+            'user-library-read user-library-modify user-top-read user-read-recently-played playlist-read-private user-read-playback-state user-modify-playback-state',
       },
     );
 
@@ -89,9 +95,14 @@ class SpotifyMusicSource implements MusicSource {
     if (result == null) return;
 
     if (result.manualToken != null && result.manualToken!.isNotEmpty) {
+      final cleanToken = result.manualToken!.trim().replaceFirst(
+        RegExp(r'^bearer\s+', caseSensitive: false),
+        '',
+      );
+      await _validateManualToken(cleanToken);
       await _vault.saveSession(
         id,
-        AuthSession(accessToken: result.manualToken!),
+        AuthSession(accessToken: cleanToken),
       );
       return;
     }
@@ -311,61 +322,172 @@ class SpotifyMusicSource implements MusicSource {
     );
   }
 
+  Future<void> _validateManualToken(String token) async {
+    final uri = Uri.parse('$baseUrl/me');
+    try {
+      final response = await _http.get(
+        uri,
+        headers: <String, String>{
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw StateError(
+          'Токен Spotify отклонён сервером (HTTP ${response.statusCode}). '
+          'Проверьте срок действия токена или выполните вход через PKCE.',
+        );
+      }
+    } on StateError {
+      rethrow;
+    } catch (_) {
+      // Offline / unit-test HTTP override does not block saving.
+    }
+  }
+
   Stream<Map<String, dynamic>> _fetchRawRecommendations() async* {
-    final json = await _getJson('/recommendations?limit=30&market=from_token');
-    final tracks = json['tracks'];
-    if (tracks is! List) return;
-    for (final item in tracks.whereType<Map<String, dynamic>>()) {
-      yield item;
+    // Spotify deprecated /v1/recommendations for newer apps; cascade across
+    // Top Tracks -> Recently Played -> Saved Library -> Recommendations (with seeds).
+    final seenIds = <String>{};
+
+    Future<List<Map<String, dynamic>>> tryEndpoint(
+      String path,
+      String listKey,
+    ) async {
+      try {
+        final json = await _getJson(path);
+        final raw = json[listKey];
+        if (raw is List) {
+          return raw.whereType<Map<String, dynamic>>().toList();
+        }
+      } catch (_) {
+        // Cascade to next endpoint.
+      }
+      return const <Map<String, dynamic>>[];
+    }
+
+    for (final step in const <(String, String)>[
+      ('/me/top/tracks?limit=50&time_range=short_term', 'items'),
+      ('/me/top/tracks?limit=50&time_range=medium_term', 'items'),
+      ('/me/player/recently-played?limit=50', 'items'),
+      ('/me/tracks?limit=50&market=from_token', 'items'),
+    ]) {
+      final batch = await tryEndpoint(step.$1, step.$2);
+      for (final item in batch) {
+        final inner = item['track'] is Map<String, dynamic>
+            ? item['track'] as Map<String, dynamic>
+            : item;
+        final trackId = inner['id']?.toString();
+        if (trackId != null && trackId.isNotEmpty && !seenIds.add(trackId)) {
+          continue;
+        }
+        yield item;
+      }
+    }
+
+    if (seenIds.isEmpty) {
+      final json = await _getJson(
+        '/recommendations?limit=50&market=from_token&seed_genres=pop,rock,electronic',
+      );
+      final tracks = json['tracks'];
+      if (tracks is List) {
+        for (final item in tracks.whereType<Map<String, dynamic>>()) {
+          yield item;
+        }
+      }
     }
   }
 
   @override
   Stream<Track> getLiked() async* {
-    final json = await _getJson('/me/tracks?limit=50&market=from_token');
-    final items = json['items'];
-    if (items is! List) return;
-    await for (final track in _filterAds(
-      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
-    )) {
-      yield track.copyWith(isLiked: true);
+    Uri? nextUri = Uri.parse('$baseUrl/me/tracks?limit=50&market=from_token');
+    final visited = <String>{};
+
+    while (nextUri != null && visited.add(nextUri.toString())) {
+      final json = await _getJsonUri(nextUri);
+      final items = json['items'];
+      if (items is! List || items.isEmpty) break;
+      await for (final track in _filterAds(
+        Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+      )) {
+        yield track.copyWith(isLiked: true);
+      }
+      final nextStr = json['next'] as String?;
+      nextUri = (nextStr != null && nextStr.isNotEmpty)
+          ? Uri.tryParse(nextStr)
+          : null;
     }
   }
 
   @override
   Future<List<Playlist>> getUserPlaylists() async {
-    final json = await _getJson('/me/playlists?limit=50');
-    final items = json['items'];
-    if (items is! List) return const <Playlist>[];
-    return items.whereType<Map<String, dynamic>>().map((pl) {
-      String? cover;
-      final images = pl['images'];
-      if (images is List && images.isNotEmpty && images.first is Map) {
-        cover = (images.first as Map)['url'] as String?;
+    final playlists = <Playlist>[];
+    Uri? nextUri = Uri.parse('$baseUrl/me/playlists?limit=50');
+    final visited = <String>{};
+
+    while (nextUri != null && visited.add(nextUri.toString())) {
+      final json = await _getJsonUri(nextUri);
+      final items = json['items'];
+      if (items is! List || items.isEmpty) break;
+      for (final pl in items.whereType<Map<String, dynamic>>()) {
+        String? cover;
+        final images = pl['images'];
+        if (images is List && images.isNotEmpty && images.first is Map) {
+          cover = (images.first as Map)['url'] as String?;
+        }
+        final total = (pl['tracks']?['total'] as num?)?.toInt();
+        final desc = (pl['description'] as String?)?.trim();
+        playlists.add(
+          Playlist(
+            id: (pl['id'] as String?) ?? '',
+            source: id,
+            name: (pl['name'] as String?) ?? 'Spotify Playlist',
+            description: (desc != null && desc.isNotEmpty)
+                ? desc
+                : (total != null ? '$total треков' : null),
+            coverUrl: cover,
+          ),
+        );
       }
-      return Playlist(
-        id: (pl['id'] as String?) ?? '',
-        source: id,
-        name: (pl['name'] as String?) ?? 'Spotify Playlist',
-        description: pl['description'] as String?,
-        coverUrl: cover,
-      );
-    }).toList();
+      final nextStr = json['next'] as String?;
+      nextUri = (nextStr != null && nextStr.isNotEmpty)
+          ? Uri.tryParse(nextStr)
+          : null;
+    }
+    return playlists;
   }
 
   @override
   Future<Playlist> getPlaylist(String playlistId) async {
     final json = await _getJson('/playlists/$playlistId?market=from_token');
-    final items = json['tracks']?['items'] as List? ?? const [];
-    final tracks = await _filterAds(
-      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+    final tracksObj = json['tracks'] as Map<String, dynamic>?;
+    final firstItems = tracksObj?['items'] as List? ?? const [];
+    final allTracks = await _filterAds(
+      Stream.fromIterable(firstItems.whereType<Map<String, dynamic>>()),
     ).toList();
+
+    var nextStr = tracksObj?['next'] as String?;
+    final visited = <String>{};
+    while (nextStr != null && nextStr.isNotEmpty && visited.add(nextStr)) {
+      final nextUri = Uri.tryParse(nextStr);
+      if (nextUri == null) break;
+      final page = await _getJsonUri(nextUri);
+      final pageItems = page['items'] as List? ?? const [];
+      if (pageItems.isEmpty) break;
+      allTracks.addAll(
+        await _filterAds(
+          Stream.fromIterable(pageItems.whereType<Map<String, dynamic>>()),
+        ).toList(),
+      );
+      nextStr = page['next'] as String?;
+    }
+
     return Playlist(
       id: playlistId,
       source: id,
       name: (json['name'] as String?) ?? 'Spotify Playlist',
       description: json['description'] as String?,
-      tracks: tracks,
+      tracks: allTracks,
     );
   }
 
@@ -373,13 +495,25 @@ class SpotifyMusicSource implements MusicSource {
   Future<List<Track>> search(String query) async {
     if (query.trim().isEmpty) return const <Track>[];
     final encoded = Uri.encodeQueryComponent(query.trim());
-    final json = await _getJson(
-      '/search?q=$encoded&type=track&limit=25&market=from_token',
-    );
-    final items = json['tracks']?['items'] as List? ?? const [];
-    return _filterAds(
-      Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
-    ).toList();
+    final all = <Track>[];
+    final seen = <String>{};
+
+    for (final offset in const [0, 50]) {
+      final json = await _getJson(
+        '/search?q=$encoded&type=track&limit=50&offset=$offset&market=from_token',
+      );
+      final items = json['tracks']?['items'] as List? ?? const [];
+      if (items.isEmpty) break;
+      final page = await _filterAds(
+        Stream.fromIterable(items.whereType<Map<String, dynamic>>()),
+      ).toList();
+      for (final t in page) {
+        if (seen.add(t.sourceId)) all.add(t);
+      }
+      final next = json['tracks']?['next'] as String?;
+      if (next == null || next.isEmpty) break;
+    }
+    return all;
   }
 
   @override
@@ -424,12 +558,19 @@ class SpotifyMusicSource implements MusicSource {
     }
   }
 
-  Future<Map<String, dynamic>> _getJson(String path) async {
+  Future<Map<String, dynamic>> _getJson(
+    String path, {
+    bool allowRefresh = true,
+  }) => _getJsonUri(Uri.parse('$baseUrl$path'), allowRefresh: allowRefresh);
+
+  Future<Map<String, dynamic>> _getJsonUri(
+    Uri uri, {
+    bool allowRefresh = true,
+  }) async {
     final token = (await _vault.readSession(id))?.accessToken;
     if (token == null || token.isEmpty) {
       throw StateError('Spotify is not authenticated.');
     }
-    final uri = Uri.parse('$baseUrl$path');
     final response = await _http.get(
       uri,
       headers: <String, String>{
@@ -437,13 +578,26 @@ class SpotifyMusicSource implements MusicSource {
         'Accept': 'application/json',
       },
     );
+    if (response.statusCode == 401 && allowRefresh) {
+      final refreshed = await refreshAccessToken();
+      if (refreshed) {
+        return _getJsonUri(uri, allowRefresh: false);
+      }
+    }
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw http.ClientException(
+        'Spotify отклонил токен (HTTP ${response.statusCode}). '
+        'Переподключите Spotify в настройках.',
+        uri,
+      );
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException(
         'Spotify API error (${response.statusCode})',
         uri,
       );
     }
-    return jsonDecode(response.body) as Map<String, dynamic>;
+    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
   }
 }
 
@@ -466,12 +620,20 @@ class SpotifyMusicSourcePlugin implements Plugin {
   @override
   Future<void> apply(AppContext ctx) async {
     final filterAds = ctx.configValue<bool>('filterAds', true)!;
-    final clientId = ctx.configValue<String>(
-      'clientId',
-      'opendeck-music-pkce-client',
-    )!;
     final vault =
         ctx.tryGet<TokenVault>(TokenVault.serviceName) ?? InMemoryTokenVault();
+    var clientId = ctx.configValue<String>(
+      'clientId',
+      SpotifyMusicSource.placeholderClientId,
+    )!;
+    if (clientId == SpotifyMusicSource.placeholderClientId) {
+      final savedClient = await vault.readSession(
+        SpotifyMusicSource.clientIdVaultKey,
+      );
+      if (savedClient != null && savedClient.accessToken.trim().isNotEmpty) {
+        clientId = savedClient.accessToken.trim();
+      }
+    }
     final ownsClient = _injectedClient == null;
     final client = _injectedClient ?? http.Client();
 

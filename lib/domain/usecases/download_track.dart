@@ -168,6 +168,13 @@ class DownloadTrackUseCase {
         );
       }
 
+      final ct = (response.headers['content-type'] ?? '').toLowerCase();
+      if (ct.contains('xml') || ct.contains('html') || ct.contains('json')) {
+        throw TrackDownloadException(
+          'Сервер вернул метаданные ($ct) вместо аудиопотока.',
+        );
+      }
+
       final ext = _inferExtension(
         uri: uri,
         contentType: response.headers['content-type'],
@@ -179,10 +186,27 @@ class DownloadTrackUseCase {
 
       final sink = tempFile.openWrite();
       var received = 0;
+      var checkedHeader = false;
       final total = response.contentLength;
 
       try {
         await for (final chunk in response.stream) {
+          if (!checkedHeader && chunk.isNotEmpty) {
+            checkedHeader = true;
+            // Reject XML (<download-info> / <html>) or JSON error bodies saved as audio.
+            var firstByte = chunk.first;
+            for (final b in chunk) {
+              if (b != 0x20 && b != 0x0A && b != 0x0D && b != 0x09) {
+                firstByte = b;
+                break;
+              }
+            }
+            if (firstByte == 0x3C || firstByte == 0x7B) {
+              throw TrackDownloadException(
+                'Получен текстовый/XML-ответ вместо аудиоданных.',
+              );
+            }
+          }
           sink.add(chunk);
           received += chunk.length;
           onProgress?.call(

@@ -10,12 +10,18 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/di/database_provider.dart';
 import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/plugins/plugin_catalog.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/update_checker.dart';
 import '../../domain/usecases/export_library.dart';
 import '../../domain/usecases/import_library.dart';
+import '../auth/auth_controller.dart';
+import '../plugins/plugin_config_dialogs.dart';
+import '../../shared/widgets/smooth_animations.dart';
 import 'widgets/log_viewer_card.dart';
+
+enum _SettingsSection { all, general, visibilityAndPlugins, diagnostics }
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -28,6 +34,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _logsSectionKey = GlobalKey();
 
+  _SettingsSection _activeSection = _SettingsSection.all;
   bool _includeEncryptedTokens = false;
   bool _backupBusy = false;
   String? _backupStatus;
@@ -41,6 +48,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   void _scrollToLogs() {
+    if (_activeSection != _SettingsSection.all &&
+        _activeSection != _SettingsSection.diagnostics) {
+      setState(() => _activeSection = _SettingsSection.diagnostics);
+      return;
+    }
     final ctx = _logsSectionKey.currentContext;
     if (ctx != null) {
       Scrollable.ensureVisible(
@@ -227,135 +239,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
-  Future<void> _openPluginConfigDialog(ManagedPluginInfo plugin) async {
-    if (plugin.id == 'dsp:visualizer') {
-      final currentBands = (plugin.config['bandCount'] as int?) ?? 32;
-      var selectedBands = currentBands;
-      final saved = await showDialog<int?>(
-        context: context,
-        builder: (dialogCtx) => StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('Настройки dsp:visualizer'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Количество полос FFT-эквалайзера:'),
-                const SizedBox(height: 12),
-                SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 16, label: Text('16')),
-                    ButtonSegment(value: 32, label: Text('32')),
-                    ButtonSegment(value: 48, label: Text('48')),
-                  ],
-                  selected: {selectedBands},
-                  onSelectionChanged: (sel) =>
-                      setDialogState(() => selectedBands = sel.first),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(null),
-                child: const Text('Отмена'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(selectedBands),
-                child: const Text('Применить'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (saved != null) {
-        await ref
-            .read(kernelProvider.notifier)
-            .updatePluginConfig(plugin.id, {'bandCount': saved});
-      }
-      return;
-    }
-
-    if (plugin.id == 'music_source:local_files') {
-      final currentDirs = (plugin.config['directories'] as List?)
-              ?.whereType<String>()
-              .join('\n') ??
-          '';
-      final ctrl = TextEditingController(text: currentDirs);
-      final saved = await showDialog<String?>(
-        context: context,
-        builder: (dialogCtx) => AlertDialog(
-          title: const Text('Папки локальной музыки'),
-          content: TextField(
-            controller: ctrl,
-            maxLines: 4,
-            decoration: const InputDecoration(
-              labelText: 'Пути к папкам (по одному на строку)',
-              hintText: r'C:\Users\root\Music',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(null),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text),
-              child: const Text('Сохранить'),
-            ),
-          ],
-        ),
-      );
-      ctrl.dispose();
-      if (saved != null) {
-        final dirs = saved
-            .split('\n')
-            .map((e) => e.trim())
-            .where((e) => e.isNotEmpty)
-            .toList();
-        await ref
-            .read(kernelProvider.notifier)
-            .updatePluginConfig(plugin.id, {'directories': dirs});
-      }
-      return;
-    }
-
-    if (plugin.id == 'music_source:spotify') {
-      final ctrl = TextEditingController(
-        text: (plugin.config['clientId'] as String?) ?? '',
-      );
-      final saved = await showDialog<String?>(
-        context: context,
-        builder: (dialogCtx) => AlertDialog(
-          title: const Text('Настройки Spotify PKCE'),
-          content: TextField(
-            controller: ctrl,
-            decoration: const InputDecoration(
-              labelText: 'Spotify Client ID (без client_secret)',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(null),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(ctrl.text.trim()),
-              child: const Text('Сохранить'),
-            ),
-          ],
-        ),
-      );
-      ctrl.dispose();
-      if (saved != null && saved.isNotEmpty) {
-        await ref
-            .read(kernelProvider.notifier)
-            .updatePluginConfig(plugin.id, {'clientId': saved});
-      }
-    }
-  }
-
   Future<String?> _promptPassphrase({
     required String title,
     required String hint,
@@ -396,9 +279,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final appearance = ref.watch(appearanceProvider);
     final appearanceNotifier = ref.read(appearanceProvider.notifier);
     final kernelAsync = ref.watch(kernelProvider);
+    final authAsync = ref.watch(authControllerProvider);
+    final visibility = ref.watch(pluginVisibilityProvider);
+    final visibilityNotifier = ref.read(pluginVisibilityProvider.notifier);
     final logs = ref.watch(appLogsProvider);
     final errorCount = logs.where((e) => e.level == AppLogLevel.error).length;
     final tokens = context.tokens;
+
+    final showGeneral =
+        _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.general;
+    final showPluginsSection =
+        _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.visibilityAndPlugins;
+    final showDiagnostics =
+        _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.diagnostics;
 
     return Scaffold(
       appBar: AppBar(
@@ -424,11 +320,185 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: SingleChildScrollView(
         key: const Key('settings-list-view'),
         controller: _scrollController,
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-          // 1. Appearance & Colors
+          // Settings sub-tabs for quick switching (incl. dedicated Visibility & Plugins tab)
+          Wrap(
+            key: const Key('settings-section-tabs'),
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                key: const Key('settings-tab-all'),
+                label: const Text('Все'),
+                selected: _activeSection == _SettingsSection.all,
+                onSelected: (_) =>
+                    setState(() => _activeSection = _SettingsSection.all),
+              ),
+              ChoiceChip(
+                key: const Key('settings-tab-general'),
+                label: const Text('Сервисы и тема'),
+                selected: _activeSection == _SettingsSection.general,
+                onSelected: (_) =>
+                    setState(() => _activeSection = _SettingsSection.general),
+              ),
+              ChoiceChip(
+                key: const Key('settings-tab-plugins'),
+                avatar: const Icon(Icons.visibility_outlined, size: 16),
+                label: const Text('Видимость и плагины'),
+                selected:
+                    _activeSection == _SettingsSection.visibilityAndPlugins,
+                onSelected: (_) => setState(
+                  () => _activeSection = _SettingsSection.visibilityAndPlugins,
+                ),
+              ),
+              ChoiceChip(
+                key: const Key('settings-tab-diagnostics'),
+                avatar: const Icon(Icons.terminal_rounded, size: 16),
+                label: Text(errorCount > 0 ? 'Логи ($errorCount)' : 'Логи и бэкап'),
+                selected: _activeSection == _SettingsSection.diagnostics,
+                onSelected: (_) => setState(
+                  () => _activeSection = _SettingsSection.diagnostics,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SmoothEntrance(
+            key: ValueKey<_SettingsSection>(_activeSection),
+            duration: const Duration(milliseconds: 190),
+            slideY: 6.0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+          if (showGeneral) ...[
+          // 1. Streaming Services & Per-Source Ad Filters (moved from WaveScreen)
+          Text('Сервисы', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  tokens.accent.withValues(alpha: 0.22),
+                  tokens.surfaceElevated,
+                  tokens.surface,
+                ],
+              ),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.waves_rounded, color: tokens.accent, size: 24),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Единый поток рекомендаций',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Подключите аккаунты Яндекс.Музыки, YouTube Music и Spotify — '
+                  'рекомендации объединяются в round-robin поток без рекламы.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 14),
+                FilledButton.icon(
+                  key: const Key('settings-open-auth'),
+                  onPressed: () => context.push(AppRoutes.auth),
+                  icon: const Icon(Icons.link_rounded),
+                  label: const Text('Подключить сервисы'),
+                ),
+                const SizedBox(height: 14),
+                authAsync.when(
+                  loading: () => const SizedBox(
+                    height: 28,
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                  error: (_, _) => const SizedBox.shrink(),
+                  data: (services) => Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final service in services)
+                        _SettingsServiceBadge(
+                          name: service.displayName,
+                          status: service.isConnected
+                              ? 'Подключён'
+                              : 'Не подключён',
+                          connected: service.isConnected,
+                          onTap: () => context.push(AppRoutes.auth),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (kernelAsync.value != null &&
+              kernelAsync.value!.sourceAdFilterStates.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: Text(
+                        'Фильтр рекламы в рекомендациях',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    for (final entry
+                        in kernelAsync.value!.sourceAdFilterStates.entries)
+                      Builder(
+                        builder: (context) {
+                          final source = kernelAsync.value!.context
+                              .tryGet<MusicSource>(entry.key);
+                          final label = source?.displayName ?? entry.key;
+                          return SwitchListTile(
+                            key: Key('ad-filter-switch-${entry.key}'),
+                            title: Text(label),
+                            subtitle: Text(
+                              entry.value
+                                  ? 'Реклама и промо отфильтровываются плагином'
+                                  : 'Фильтр отключён (filterAds: false)',
+                            ),
+                            value: entry.value,
+                            onChanged: (enabled) {
+                              ref
+                                  .read(kernelProvider.notifier)
+                                  .setSourceAdFilter(
+                                    entry.key,
+                                    filterAds: enabled,
+                                  );
+                            },
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+
+          // 2. Appearance & Colors
+          const SizedBox(height: 20),
           Text(
             'Оформление и цвета',
             style: Theme.of(context).textTheme.titleMedium,
@@ -504,7 +574,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Масштаб интерфейса',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontSize: 13.5,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SegmentedButton<UiScalePreset>(
+                    key: const Key('appearance-scale-selector'),
+                    segments: [
+                      for (final preset in UiScalePreset.values)
+                        ButtonSegment<UiScalePreset>(
+                          value: preset,
+                          label: Text(preset.label),
+                        ),
+                    ],
+                    selected: {appearance.uiScale},
+                    onSelectionChanged: (selection) {
+                      appearanceNotifier.setUiScale(selection.first);
+                    },
+                  ),
+                  const SizedBox(height: 10),
                   SwitchListTile(
                     key: const Key('appearance-fft-switch'),
                     contentPadding: EdgeInsets.zero,
@@ -528,72 +620,90 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
 
-          // 2. Streaming Services & Per-Source Ad Filters
-          const SizedBox(height: 20),
-          Text('Сервисы', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
-          Card(
-            child: ListTile(
-              key: const Key('settings-open-auth'),
-              leading: Icon(Icons.key_rounded, color: tokens.accent),
-              title: const Text('Подключение музыкальных сервисов'),
-              subtitle: const Text(
-                'Яндекс.Музыка, YouTube Music, Spotify (OAuth PKCE)',
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: () => context.push(AppRoutes.auth),
-            ),
-          ),
-          if (kernelAsync.value != null &&
-              kernelAsync.value!.sourceAdFilterStates.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                      child: Text(
-                        'Фильтр рекламы в рекомендациях',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    for (final entry
-                        in kernelAsync.value!.sourceAdFilterStates.entries)
-                      Builder(
-                        builder: (context) {
-                          final source = kernelAsync.value!.context
-                              .tryGet<MusicSource>(entry.key);
-                          final label = source?.displayName ?? entry.key;
-                          return SwitchListTile(
-                            key: Key('ad-filter-switch-${entry.key}'),
-                            title: Text(label),
-                            subtitle: Text(
-                              entry.value
-                                  ? 'Реклама и промо отфильтровываются плагином'
-                                  : 'Фильтр отключён (filterAds: false)',
-                            ),
-                            value: entry.value,
-                            onChanged: (enabled) {
-                              ref
-                                  .read(kernelProvider.notifier)
-                                  .setSourceAdFilter(
-                                    entry.key,
-                                    filterAds: enabled,
-                                  );
-                            },
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
           ],
 
-          // 3. Full Plugin Manager
+          // 3. Visibility & Plugin Manager
+          if (showPluginsSection) ...[
+          const SizedBox(height: 20),
+          Text(
+            'Отображение вкладок и плагинов',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 12),
+          Card(
+            key: const Key('settings-visibility-card'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    key: const Key('settings-show-plugins-tab'),
+                    title: const Text('Показывать вкладку «Плагины» в меню'),
+                    subtitle: const Text(
+                      'Отдельная вкладка со списком всех встроенных плагинов и их описанием',
+                    ),
+                    value: visibility.showPluginsTab,
+                    onChanged: visibilityNotifier.setShowPluginsTab,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-show-plugins-in-settings'),
+                    title: const Text('Показывать панель плагинов в Настройках'),
+                    subtitle: const Text(
+                      'Можно скрыть технический список плагинов, чтобы настройки были компактнее',
+                    ),
+                    value: visibility.showPluginsInSettings,
+                    onChanged: visibilityNotifier.setShowPluginsInSettings,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-hide-debug-plugins'),
+                    title: const Text('Скрывать отладочные плагины (dev:*)'),
+                    subtitle: const Text(
+                      'Скрывает служебный зонд ядра из списков без его отключения',
+                    ),
+                    value: visibility.hideDebugPlugins,
+                    onChanged: visibilityNotifier.setHideDebugPlugins,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-show-hidden-plugins'),
+                    title: Text(
+                      'Показывать скрытые плагины (${visibility.hiddenPluginIds.length})',
+                    ),
+                    subtitle: const Text(
+                      'Отображать скрытые вручную плагины с пометкой «Скрыт»',
+                    ),
+                    value: visibility.showHiddenPlugins,
+                    onChanged: visibilityNotifier.setShowHiddenPlugins,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          key: const Key('settings-open-plugins-page'),
+                          onPressed: () => context.go(AppRoutes.plugins),
+                          icon: const Icon(Icons.extension_rounded, size: 18),
+                          label: const Text('Открыть вкладку «Плагины»'),
+                        ),
+                        if (visibility.hiddenPluginIds.isNotEmpty ||
+                            visibility.hideDebugPlugins)
+                          OutlinedButton.icon(
+                            key: const Key('settings-unhide-all-plugins'),
+                            onPressed: visibilityNotifier.unhideAll,
+                            icon: const Icon(Icons.visibility_rounded, size: 18),
+                            label: const Text('Показать все скрытые'),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          if (visibility.showPluginsInSettings) ...[
           const SizedBox(height: 20),
           Text(
             'Ядро и управление плагинами',
@@ -614,92 +724,117 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: Text('$error'),
               ),
             ),
-            data: (kernel) => Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Icon(
-                            Icons.extension_rounded,
-                            color: tokens.accent,
+            data: (kernel) {
+              final visiblePlugins = kernel.plugins
+                  .where((p) => visibility.isVisibleInList(p.id))
+                  .toList();
+              final hiddenCount = kernel.plugins.length - visiblePlugins.length;
+
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              Icons.extension_rounded,
+                              color: tokens.accent,
+                            ),
                           ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Профиль: ${kernel.profile.name}',
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${kernel.mountedPluginIds.length}/${kernel.plugins.length} актив. • '
+                                  '${kernel.providedServices.length} сервисов'
+                                  '${hiddenCount > 0 ? ' • скрыто: $hiddenCount' : ''}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (!visibility.hideDebugPlugins) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          kernel.stubProbeLabel != null
+                              ? 'Сервис stub:probe активен (${kernel.stubProbeLabel})'
+                              : 'Сервис stub:probe демонтирован (ресурсы освобождены)',
+                          key: const Key('kernel-stub-status'),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Профиль: ${kernel.profile.name}',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${kernel.mountedPluginIds.length}/${kernel.plugins.length} актив. • '
-                                '${kernel.providedServices.length} сервисов',
-                                style: Theme.of(context).textTheme.bodySmall,
-                              ),
-                            ],
+                        const SizedBox(height: 10),
+                        FilledButton.tonalIcon(
+                          key: const Key('kernel-stub-toggle'),
+                          onPressed: () {
+                            ref.read(kernelProvider.notifier).toggleStubPlugin();
+                          },
+                          icon: Icon(
+                            kernel.isStubMounted
+                                ? Icons.power_settings_new_rounded
+                                : Icons.play_arrow_rounded,
+                          ),
+                          label: Text(
+                            kernel.isStubMounted
+                                ? 'Демонтировать dev:stub_probe'
+                                : 'Смонтировать dev:stub_probe',
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      kernel.stubProbeLabel != null
-                          ? 'Сервис stub:probe активен (${kernel.stubProbeLabel})'
-                          : 'Сервис stub:probe демонтирован (ресурсы освобождены)',
-                      key: const Key('kernel-stub-status'),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 10),
-                    FilledButton.tonalIcon(
-                      key: const Key('kernel-stub-toggle'),
-                      onPressed: () {
-                        ref.read(kernelProvider.notifier).toggleStubPlugin();
-                      },
-                      icon: Icon(
-                        kernel.isStubMounted
-                            ? Icons.power_settings_new_rounded
-                            : Icons.play_arrow_rounded,
-                      ),
-                      label: Text(
-                        kernel.isStubMounted
-                            ? 'Демонтировать dev:stub_probe'
-                            : 'Смонтировать dev:stub_probe',
-                      ),
-                    ),
-                    const Divider(height: 24),
-                    for (final plugin in kernel.plugins)
-                      _PluginManagerRow(
-                        plugin: plugin,
-                        onToggle: plugin.isRegistered
-                            ? (enabled) => ref
-                                  .read(kernelProvider.notifier)
-                                  .setPluginEnabled(plugin.id, enabled: enabled)
-                            : null,
-                        onReload: plugin.isMounted
-                            ? () => ref
-                                  .read(kernelProvider.notifier)
-                                  .reloadPlugin(plugin.id)
-                            : null,
-                        onConfigure: _hasConfigDialog(plugin.id)
-                            ? () => _openPluginConfigDialog(plugin)
-                            : null,
-                      ),
-                  ],
+                      const Divider(height: 24),
+                      for (final plugin in visiblePlugins)
+                        _PluginManagerRow(
+                          plugin: plugin,
+                          descriptor: PluginCatalog.describe(plugin.id),
+                          isHidden: visibility.isHidden(plugin.id),
+                          onToggle: plugin.isRegistered
+                              ? (enabled) => ref
+                                    .read(kernelProvider.notifier)
+                                    .setPluginEnabled(
+                                      plugin.id,
+                                      enabled: enabled,
+                                    )
+                              : null,
+                          onToggleHidden: () =>
+                              visibilityNotifier.togglePluginHidden(plugin.id),
+                          onReload: plugin.isMounted
+                              ? () => ref
+                                    .read(kernelProvider.notifier)
+                                    .reloadPlugin(plugin.id)
+                              : null,
+                          onConfigure:
+                              PluginCatalog.describe(plugin.id).isConfigurable
+                              ? () => openPluginConfigDialog(
+                                    context,
+                                    ref,
+                                    plugin,
+                                  )
+                              : null,
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
+          ],
+          ],
 
-          // 4. Event & Error Logs
+          // 4. Event & Error Logs + Backup + Updates
+          if (showDiagnostics) ...[
           const SizedBox(height: 20),
           Text(
             'Диагностика и логи',
@@ -841,17 +976,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          ],
+              ],
+            ),
+          ),
         ],
         ),
       ),
     );
   }
-
-  static bool _hasConfigDialog(String pluginId) => const <String>{
-    'dsp:visualizer',
-    'music_source:local_files',
-    'music_source:spotify',
-  }.contains(pluginId);
 }
 
 class _AccentSwatch extends StatelessWidget {
@@ -872,46 +1005,56 @@ class _AccentSwatch extends StatelessWidget {
     return InkWell(
       key: Key('accent-preset-${preset.id}'),
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: tokens.surfaceElevated,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: selected ? preset.primary : tokens.borderSubtle,
-            width: selected ? 2 : 1,
+      borderRadius: BorderRadius.circular(10),
+      child: AnimatedScale(
+        scale: selected ? 1.03 : 1.0,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+          decoration: BoxDecoration(
+            color: tokens.surfaceElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? preset.primary : tokens.borderSubtle,
+              width: selected ? 2 : 1,
+            ),
           ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [preset.primary, preset.secondary],
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    colors: [preset.primary, preset.secondary],
+                  ),
+                ),
+                child: AnimatedIconPop(
+                  child: selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          key: ValueKey<bool>(true),
+                          size: 12,
+                          color: Color(0xFF0E0F12),
+                        )
+                      : const SizedBox.shrink(key: ValueKey<bool>(false)),
                 ),
               ),
-              child: selected
-                  ? const Icon(
-                      Icons.check_rounded,
-                      size: 13,
-                      color: Color(0xFF0E0F12),
-                    )
-                  : null,
-            ),
-            const SizedBox(width: 8),
-            Text(
-              preset.name,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: selected ? tokens.textPrimary : tokens.textSecondary,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              const SizedBox(width: 7),
+              Text(
+                preset.name,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: selected ? tokens.textPrimary : tokens.textSecondary,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -921,90 +1064,180 @@ class _AccentSwatch extends StatelessWidget {
 class _PluginManagerRow extends StatelessWidget {
   const _PluginManagerRow({
     required this.plugin,
+    required this.descriptor,
+    required this.isHidden,
     required this.onToggle,
+    required this.onToggleHidden,
     required this.onReload,
     required this.onConfigure,
   });
 
   final ManagedPluginInfo plugin;
+  final PluginDescriptor descriptor;
+  final bool isHidden;
   final ValueChanged<bool>? onToggle;
+  final VoidCallback onToggleHidden;
   final VoidCallback? onReload;
   final VoidCallback? onConfigure;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final configSummary = plugin.config.isEmpty
-        ? 'Конфиг по умолчанию'
-        : plugin.config.entries.map((e) => '${e.key}: ${e.value}').join(', ');
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              color: plugin.isMounted
-                  ? tokens.accentSecondary
-                  : tokens.textSecondary,
-              shape: BoxShape.circle,
+    return Opacity(
+      opacity: isHidden ? 0.58 : 1.0,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: plugin.isMounted
+                      ? tokens.accentSecondary
+                      : tokens.textSecondary,
+                  shape: BoxShape.circle,
+                ),
+              ),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isHidden ? '${descriptor.title} (скрыт)' : descriptor.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                    ),
+                  ),
+                  Text(
+                    descriptor.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              key: Key('settings-hide-plugin-${plugin.id}'),
+              tooltip: isHidden ? 'Показать плагин' : 'Скрыть плагин',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              onPressed: onToggleHidden,
+              icon: Icon(
+                isHidden
+                    ? Icons.visibility_rounded
+                    : Icons.visibility_off_outlined,
+                size: 17,
+              ),
+            ),
+            if (onConfigure != null)
+              IconButton(
+                key: Key('plugin-config-${plugin.id}'),
+                tooltip: 'Настроить плагин',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                padding: EdgeInsets.zero,
+                onPressed: onConfigure,
+                icon: const Icon(Icons.tune_rounded, size: 17),
+              ),
+            if (onReload != null)
+              IconButton(
+                key: Key('plugin-reload-${plugin.id}'),
+                tooltip: 'Перезагрузить плагин',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                padding: EdgeInsets.zero,
+                onPressed: onReload,
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+              ),
+            Switch(
+              key: Key('plugin-switch-${plugin.id}'),
+              value: plugin.isMounted,
+              onChanged: onToggle,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsServiceBadge extends StatelessWidget {
+  const _SettingsServiceBadge({
+    required this.name,
+    required this.status,
+    required this.connected,
+    required this.onTap,
+  });
+
+  final String name;
+  final String status;
+  final bool connected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: connected
+                ? tokens.accentSecondary.withValues(alpha: 0.45)
+                : tokens.borderSubtle,
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: connected ? tokens.accentSecondary : tokens.textSecondary,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  plugin.version != null
-                      ? '${plugin.id}  v${plugin.version}'
-                      : plugin.id,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  name,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
                     fontSize: 13,
                   ),
                 ),
-                Text(
-                  configSummary,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontSize: 11,
-                  ),
-                ),
+                Text(status, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
-          ),
-          if (onConfigure != null)
-            IconButton(
-              key: Key('plugin-config-${plugin.id}'),
-              tooltip: 'Настроить плагин',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-              padding: EdgeInsets.zero,
-              onPressed: onConfigure,
-              icon: const Icon(Icons.tune_rounded, size: 18),
-            ),
-          if (onReload != null)
-            IconButton(
-              key: Key('plugin-reload-${plugin.id}'),
-              tooltip: 'Перезагрузить плагин',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-              padding: EdgeInsets.zero,
-              onPressed: onReload,
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-            ),
-          Switch(
-            key: Key('plugin-switch-${plugin.id}'),
-            value: plugin.isMounted,
-            onChanged: onToggle,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

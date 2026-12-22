@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -104,48 +105,79 @@ class PlatformAuthPresenter implements AuthPresenter {
     if (!_context.mounted) return null;
 
     final controller = TextEditingController();
+    var obscure = true;
     try {
       final submitted = await showDialog<String?>(
         context: _context,
-        builder: (dialogCtx) => AlertDialog(
-          title: Text('Подключение: ${request.sourceId}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                request.captureCookies
-                    ? 'Войдите в YouTube Music в браузере и вставьте cookie '
-                          'или OAuth-токен (данные сохранятся в защищённом хранилище ОС).'
-                    : 'Войдите в браузере и вставьте итоговый URL редиректа '
-                          'или OAuth-токен (данные сохранятся в защищённом хранилище ОС).',
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: controller,
-                obscureText: true,
-                enableSuggestions: false,
-                autocorrect: false,
-                decoration: InputDecoration(
-                  labelText: request.captureCookies
-                      ? 'Cookie / токен'
-                      : 'URL редиректа или OAuth-токен',
-                  border: const OutlineInputBorder(),
+        builder: (dialogCtx) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: Text('Подключение: ${request.sourceId}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  request.captureCookies
+                      ? '1. Войдите в YouTube Music в открывшемся браузере.\n'
+                            '2. Нажмите F12 → Network → откройте любой запрос browse → '
+                            'Request Headers → скопируйте заголовок Cookie (с SAPISID=...).\n'
+                            '3. Вставьте ниже — SAPISIDHASH вычислится автоматически.'
+                      : '1. Войдите в аккаунт в открывшемся браузере.\n'
+                            '2. Скопируйте итоговый URL с #access_token=... или сам OAuth-токен (например y0_...).\n'
+                            '3. Вставьте ниже — приложение сразу проверит токен и сохранит его в защищённом хранилище ОС.',
                 ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  obscureText: obscure,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  decoration: InputDecoration(
+                    labelText: request.captureCookies
+                        ? 'Заголовок Cookie (SAPISID=...) или Bearer-токен'
+                        : 'URL с #access_token=... или OAuth-токен (y0_...)',
+                    border: const OutlineInputBorder(),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Вставить из буфера',
+                          onPressed: () async {
+                            final clip = await Clipboard.getData('text/plain');
+                            if (clip?.text != null) {
+                              controller.text = clip!.text!.trim();
+                            }
+                          },
+                          icon: const Icon(Icons.paste_rounded, size: 18),
+                        ),
+                        IconButton(
+                          tooltip: obscure ? 'Показать' : 'Скрыть',
+                          onPressed: () =>
+                              setDialogState(() => obscure = !obscure),
+                          icon: Icon(
+                            obscure
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogCtx).pop(null),
+                child: const Text('Отмена'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(dialogCtx).pop(controller.text.trim()),
+                child: const Text('Сохранить'),
               ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(null),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogCtx).pop(controller.text.trim()),
-              child: const Text('Сохранить'),
-            ),
-          ],
         ),
       );
 

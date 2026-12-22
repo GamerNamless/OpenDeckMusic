@@ -47,7 +47,7 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     textSecondary: Color(0xFF9BA1AE),
     accent: Color(0xFFFFD646),
     accentSecondary: Color(0xFF1ED760),
-    miniPlayerHeight: 72,
+    miniPlayerHeight: 60,
   );
 
   static const amoled = DesignTokens(
@@ -60,7 +60,7 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     textSecondary: Color(0xFF8E95A3),
     accent: Color(0xFFFFD646),
     accentSecondary: Color(0xFF1ED760),
-    miniPlayerHeight: 72,
+    miniPlayerHeight: 60,
   );
 
   @override
@@ -154,6 +154,7 @@ class DarkUiThemeService implements UiThemeService {
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
+      visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
       colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.canvas,
       canvasColor: tokens.canvas,
@@ -162,14 +163,15 @@ class DarkUiThemeService implements UiThemeService {
       appBarTheme: AppBarTheme(
         backgroundColor: tokens.canvas,
         foregroundColor: tokens.textPrimary,
+        toolbarHeight: 50,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: tokens.textPrimary,
-          fontSize: 22,
+          fontSize: 18,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.4,
+          letterSpacing: -0.35,
         ),
       ),
       cardTheme: CardThemeData(
@@ -177,23 +179,44 @@ class DarkUiThemeService implements UiThemeService {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(13),
           side: BorderSide(color: tokens.borderSubtle, width: 1),
         ),
       ),
+      chipTheme: ChipThemeData(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+        labelStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        hintStyle: TextStyle(fontSize: 13, color: tokens.textSecondary),
+      ),
+      listTileTheme: const ListTileThemeData(
+        dense: true,
+        visualDensity: VisualDensity(horizontal: -1, vertical: -1),
+        minVerticalPadding: 4,
+      ),
       navigationBarTheme: NavigationBarThemeData(
+        height: 60,
         backgroundColor: tokens.surface,
         indicatorColor: tokens.accent.withValues(alpha: 0.16),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return IconThemeData(
+            size: 20,
             color: isSelected ? tokens.accent : tokens.textSecondary,
           );
         }),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
             color: isSelected ? tokens.textPrimary : tokens.textSecondary,
           );
@@ -202,36 +225,50 @@ class DarkUiThemeService implements UiThemeService {
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: tokens.surface,
         indicatorColor: tokens.accent.withValues(alpha: 0.16),
-        selectedIconTheme: IconThemeData(color: tokens.accent),
-        unselectedIconTheme: IconThemeData(color: tokens.textSecondary),
+        selectedIconTheme: IconThemeData(color: tokens.accent, size: 20),
+        unselectedIconTheme: IconThemeData(
+          color: tokens.textSecondary,
+          size: 20,
+        ),
         selectedLabelTextStyle: TextStyle(
           color: tokens.textPrimary,
           fontWeight: FontWeight.w600,
-          fontSize: 13,
+          fontSize: 12.5,
         ),
         unselectedLabelTextStyle: TextStyle(
           color: tokens.textSecondary,
           fontWeight: FontWeight.w500,
-          fontSize: 13,
+          fontSize: 12.5,
         ),
       ),
       textTheme: TextTheme(
         headlineMedium: TextStyle(
           color: tokens.textPrimary,
+          fontSize: 22,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.6,
+          letterSpacing: -0.5,
         ),
         titleLarge: TextStyle(
           color: tokens.textPrimary,
+          fontSize: 18,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
         titleMedium: TextStyle(
           color: tokens.textPrimary,
+          fontSize: 14.5,
           fontWeight: FontWeight.w600,
         ),
-        bodyMedium: TextStyle(color: tokens.textPrimary, height: 1.4),
-        bodySmall: TextStyle(color: tokens.textSecondary, height: 1.35),
+        bodyMedium: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 13.5,
+          height: 1.35,
+        ),
+        bodySmall: TextStyle(
+          color: tokens.textSecondary,
+          fontSize: 12,
+          height: 1.3,
+        ),
       ),
     );
   }

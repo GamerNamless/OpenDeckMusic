@@ -1,8 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
+import 'package:path_provider/path_provider.dart';
 
 export 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
+
+/// Interface scale presets for desktop & mobile ergonomics.
+enum UiScalePreset {
+  compact('Компактный', 0.90),
+  standard('Стандарт', 0.96),
+  comfortable('Крупный', 1.04);
+
+  const UiScalePreset(this.label, this.textScale);
+  final String label;
+  final double textScale;
+}
 
 extension DesignTokensBuildContext on BuildContext {
   DesignTokens get tokens =>
@@ -71,6 +87,7 @@ class AppearanceSettings {
     this.accentId = 'yandex_gold',
     this.accentColor = const Color(0xFFFFD646),
     this.secondaryColor = const Color(0xFF1ED760),
+    this.uiScale = UiScalePreset.compact,
     this.showFftVisualizer = true,
     this.compactMiniPlayer = false,
   });
@@ -79,6 +96,7 @@ class AppearanceSettings {
   final String accentId;
   final Color accentColor;
   final Color secondaryColor;
+  final UiScalePreset uiScale;
   final bool showFftVisualizer;
   final bool compactMiniPlayer;
 
@@ -87,6 +105,7 @@ class AppearanceSettings {
     String? accentId,
     Color? accentColor,
     Color? secondaryColor,
+    UiScalePreset? uiScale,
     bool? showFftVisualizer,
     bool? compactMiniPlayer,
   }) {
@@ -95,33 +114,118 @@ class AppearanceSettings {
       accentId: accentId ?? this.accentId,
       accentColor: accentColor ?? this.accentColor,
       secondaryColor: secondaryColor ?? this.secondaryColor,
+      uiScale: uiScale ?? this.uiScale,
       showFftVisualizer: showFftVisualizer ?? this.showFftVisualizer,
       compactMiniPlayer: compactMiniPlayer ?? this.compactMiniPlayer,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'mode': mode.name,
+    'accentId': accentId,
+    'uiScale': uiScale.name,
+    'showFftVisualizer': showFftVisualizer,
+    'compactMiniPlayer': compactMiniPlayer,
+  };
+
+  factory AppearanceSettings.fromJson(Map<String, dynamic> json) {
+    final modeName = json['mode'] as String?;
+    final mode = AppThemeMode.values.firstWhere(
+      (m) => m.name == modeName,
+      orElse: () => AppThemeMode.dark,
+    );
+    final accentId = json['accentId'] as String? ?? 'yandex_gold';
+    final preset = AccentPreset.presets.firstWhere(
+      (p) => p.id == accentId,
+      orElse: () => AccentPreset.presets.first,
+    );
+    final scaleName = json['uiScale'] as String?;
+    final scale = UiScalePreset.values.firstWhere(
+      (s) => s.name == scaleName,
+      orElse: () => UiScalePreset.compact,
+    );
+    return AppearanceSettings(
+      mode: mode,
+      accentId: preset.id,
+      accentColor: preset.primary,
+      secondaryColor: preset.secondary,
+      uiScale: scale,
+      showFftVisualizer: json['showFftVisualizer'] as bool? ?? true,
+      compactMiniPlayer: json['compactMiniPlayer'] as bool? ?? false,
     );
   }
 }
 
 class AppearanceNotifier extends Notifier<AppearanceSettings> {
-  @override
-  AppearanceSettings build() => const AppearanceSettings();
+  static const _fileName = 'opendeck_appearance.json';
+  bool _hydrated = false;
 
-  void setMode(AppThemeMode mode) => state = state.copyWith(mode: mode);
+  @override
+  AppearanceSettings build() {
+    if (!_hydrated) {
+      _hydrated = true;
+      unawaited(_hydrateFromDisk());
+    }
+    return const AppearanceSettings();
+  }
+
+  Future<File?> _resolveFile() async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      return File('${dir.path}${Platform.pathSeparator}$_fileName');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _hydrateFromDisk() async {
+    try {
+      final file = await _resolveFile();
+      if (file == null || !file.existsSync()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) {
+        state = AppearanceSettings.fromJson(decoded);
+      }
+    } catch (_) {
+      // Ignore corrupt/headless persistence errors.
+    }
+  }
+
+  void _update(AppearanceSettings next) {
+    state = next;
+    unawaited(_saveToDisk(next));
+  }
+
+  Future<void> _saveToDisk(AppearanceSettings value) async {
+    try {
+      final file = await _resolveFile();
+      if (file == null) return;
+      await file.writeAsString(jsonEncode(value.toJson()));
+    } catch (_) {}
+  }
+
+  void setMode(AppThemeMode mode) => _update(state.copyWith(mode: mode));
 
   void selectAccentPreset(AccentPreset preset) {
-    state = state.copyWith(
-      accentId: preset.id,
-      accentColor: preset.primary,
-      secondaryColor: preset.secondary,
+    _update(
+      state.copyWith(
+        accentId: preset.id,
+        accentColor: preset.primary,
+        secondaryColor: preset.secondary,
+      ),
     );
   }
 
+  void setUiScale(UiScalePreset scale) =>
+      _update(state.copyWith(uiScale: scale));
+
   void setShowFftVisualizer(bool show) =>
-      state = state.copyWith(showFftVisualizer: show);
+      _update(state.copyWith(showFftVisualizer: show));
 
   void setCompactMiniPlayer(bool compact) =>
-      state = state.copyWith(compactMiniPlayer: compact);
+      _update(state.copyWith(compactMiniPlayer: compact));
 
-  void resetDefaults() => state = const AppearanceSettings();
+  void resetDefaults() => _update(const AppearanceSettings());
 }
 
 final appearanceProvider =
@@ -161,7 +265,7 @@ class AppTheme {
     final baseTokens = baseService.tokensFor(mode).copyWith(
       accent: appearance.accentColor,
       accentSecondary: appearance.secondaryColor,
-      miniPlayerHeight: appearance.compactMiniPlayer ? 60 : 72,
+      miniPlayerHeight: appearance.compactMiniPlayer ? 52 : 60,
     );
 
     final customService = DarkUiThemeService(

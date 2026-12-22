@@ -13,9 +13,21 @@ class LoopbackOAuthServer {
 
   Uri get redirectUri => Uri.parse('http://127.0.0.1:${_server.port}/callback');
 
-  static Future<LoopbackOAuthServer> start() async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    return LoopbackOAuthServer._(server);
+  static const int defaultPreferredPort = 43821;
+
+  static Future<LoopbackOAuthServer> start({
+    int preferredPort = defaultPreferredPort,
+  }) async {
+    try {
+      final server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        preferredPort,
+      );
+      return LoopbackOAuthServer._(server);
+    } on SocketException {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      return LoopbackOAuthServer._(server);
+    }
   }
 
   /// Waits for a single OAuth callback request on `/callback` and always closes
