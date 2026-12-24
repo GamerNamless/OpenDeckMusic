@@ -159,19 +159,12 @@ void main() {
       await tester.tap(find.byKey(const Key('color-wheel-confirm')));
       await tester.pumpAndSettle();
 
-      // Scroll Settings view to the Kernel & Plugins card on mobile viewport.
-      final settingsScrollable = find
-          .descendant(
-            of: find.byKey(const Key('settings-list-view')),
-            matching: find.byType(Scrollable),
-          )
-          .first;
+      // Plugin lifecycle controls now live on the dedicated Plugins page.
+      await tester.tap(find.text('Плагины'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('plugins-toggle-builtin')));
+      await tester.pumpAndSettle();
       final toggleFinder = find.byKey(const Key('kernel-stub-toggle'));
-      await tester.scrollUntilVisible(
-        toggleFinder,
-        250,
-        scrollable: settingsScrollable,
-      );
       await tester.pumpAndSettle();
 
       // Verify Stage 0.5 kernel loaded real YAML profile and mounted dev:stub_probe

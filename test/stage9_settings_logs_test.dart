@@ -117,18 +117,22 @@ void main() {
         final theme = Theme.of(tester.element(find.byType(Scaffold).first));
         expect(theme.colorScheme.primary, const Color(0xFF4DA3FF));
 
-        // 2. Toggle dsp:bpm plugin OFF via universal plugin manager -> service unregisters.
-        final settingsScrollable = find
+        // 2. Toggle dsp:bpm plugin OFF on the dedicated Plugins page -> service unregisters.
+        await tester.tap(find.text('Плагины'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('plugins-toggle-builtin')));
+        await tester.pumpAndSettle();
+        final pluginsScrollable = find
             .descendant(
-              of: find.byKey(const Key('settings-list-view')),
+              of: find.byKey(const Key('plugins-list-view')),
               matching: find.byType(Scrollable),
             )
             .first;
-        final bpmSwitch = find.byKey(const Key('plugin-switch-dsp:bpm'));
+        final bpmSwitch = find.byKey(const Key('plugins-page-switch-dsp:bpm'));
         await tester.scrollUntilVisible(
           bpmSwitch,
           250,
-          scrollable: settingsScrollable,
+          scrollable: pluginsScrollable,
         );
         await tester.pumpAndSettle();
         expect(tester.widget<Switch>(bpmSwitch).value, isTrue);
@@ -165,6 +169,14 @@ void main() {
         logHub.error('Network', 'Тестовая ошибка соединения 503');
         await tester.pumpAndSettle();
 
+        await tester.tap(find.text('Настройки'));
+        await tester.pumpAndSettle();
+        final settingsScrollable = find
+            .descendant(
+              of: find.byKey(const Key('settings-list-view')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
         final logCard = find.byKey(const Key('settings-log-viewer-card'));
         await tester.scrollUntilVisible(
           logCard,
@@ -365,6 +377,11 @@ plugins:
         // 1. Open dedicated Plugins tab -> sees all 11 built-in plugins & Russian descriptions.
         expect(find.text('Плагины'), findsOneWidget);
         await tester.tap(find.text('Плагины'));
+        await tester.pumpAndSettle();
+
+        // Built-ins are intentionally isolated on their own tab.
+        expect(find.byKey(const Key('plugins-scope-main')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('plugins-toggle-builtin')));
         await tester.pumpAndSettle();
 
         expect(find.text('Встроенные плагины OpenDeck Music'), findsOneWidget);

@@ -12,6 +12,7 @@ import '../../data/local/isar_models/cached_track.dart';
 import '../../data/local/isar_models/playlist_record.dart';
 import '../../data/repositories/music_repository.dart';
 import '../../data/repositories/queue_repository.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../../domain/usecases/download_track.dart';
 import '../auth/auth_controller.dart';
 import '../player/player_controller.dart';
@@ -107,11 +108,9 @@ class WaveFeedController extends Notifier<WaveFeedState> {
     final authAsync = ref.watch(authControllerProvider);
     final statuses = authAsync.value;
     if (statuses != null) {
-      final connectedIds = statuses
-          .where((s) => s.isConnected)
-          .map((s) => s.sourceId)
-          .toList()
-        ..sort();
+      final connectedIds =
+          statuses.where((s) => s.isConnected).map((s) => s.sourceId).toList()
+            ..sort();
       final signature = connectedIds.join(',');
       if (signature != _lastAuthSignature) {
         _lastAuthSignature = signature;
@@ -166,6 +165,8 @@ class WaveFeedController extends Notifier<WaveFeedState> {
         return;
       }
 
+      final offlineCache = await _readOfflineCache();
+      if (!ref.mounted || gen != _generation) return;
       final logHub = ref.read(appLogHubProvider);
       final errors = <String>[];
 
@@ -210,8 +211,9 @@ class WaveFeedController extends Notifier<WaveFeedState> {
           },
         )) {
           if (!ref.mounted || gen != _generation) return;
-          if (seenWave.add(track.key)) {
-            waveAccum.add(track);
+          final enriched = _mergeOfflineTrack(track, offlineCache);
+          if (seenWave.add(enriched.key)) {
+            waveAccum.add(enriched);
             sinceFlush++;
             if (sinceFlush >= 20) {
               sinceFlush = 0;
@@ -250,8 +252,9 @@ class WaveFeedController extends Notifier<WaveFeedState> {
                 var sinceFlush = 0;
                 await for (final track in source.getLiked()) {
                   if (!ref.mounted || gen != _generation) return;
-                  if (seenLiked.add(track.key)) {
-                    likedMerged.add(track);
+                  final enriched = _mergeOfflineTrack(track, offlineCache);
+                  if (seenLiked.add(enriched.key)) {
+                    likedMerged.add(enriched);
                     sinceFlush++;
                     if (sinceFlush >= 40) {
                       sinceFlush = 0;
@@ -302,12 +305,14 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       );
     } catch (error, stack) {
       if (!ref.mounted || gen != _generation) return;
-      ref.read(appLogHubProvider).error(
-        'Feed',
-        'Ошибка обновления ленты',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Feed',
+            'Ошибка обновления ленты',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(
         isLoading: false,
         isLoadingLiked: false,
@@ -335,12 +340,15 @@ class WaveFeedController extends Notifier<WaveFeedState> {
           .infiniteMix(maxTracks: 100, sourcesOverride: sources)
           .toList();
       if (!ref.mounted) return;
+      final offlineCache = await _readOfflineCache();
+      if (!ref.mounted) return;
 
       final seen = state.waveTracks.map((t) => t.key).toSet();
       final combined = <Track>[...state.waveTracks];
       for (final track in more) {
-        if (seen.add(track.key)) {
-          combined.add(track);
+        final enriched = _mergeOfflineTrack(track, offlineCache);
+        if (seen.add(enriched.key)) {
+          combined.add(enriched);
         }
       }
       state = state.copyWith(
@@ -349,12 +357,14 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       );
     } catch (error, stack) {
       if (!ref.mounted) return;
-      ref.read(appLogHubProvider).error(
-        'Feed',
-        'Ошибка дозагрузки волны',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Feed',
+            'Ошибка дозагрузки волны',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(isLoadingMoreWave: false);
     }
   }
@@ -375,9 +385,8 @@ class WaveFeedController extends Notifier<WaveFeedState> {
     try {
       final runtime = await ref.read(kernelProvider.future);
       if (!ref.mounted) return;
-      final sources = await MusicSourceCatalog(
-        runtime.context,
-      ).authenticatedSources();
+      final sources = await MusicSourceCatalog(runtime.context)
+          .authenticatedSources();
       if (!ref.mounted) return;
 
       final logHub = ref.read(appLogHubProvider);
@@ -404,9 +413,12 @@ class WaveFeedController extends Notifier<WaveFeedState> {
 
       final seen = <String>{};
       final merged = <Track>[];
+      final offlineCache = await _readOfflineCache();
+      if (!ref.mounted || state.searchQuery != trimmed) return;
       for (final batch in batches) {
         for (final t in batch) {
-          if (seen.add(t.key)) merged.add(t);
+          final enriched = _mergeOfflineTrack(t, offlineCache);
+          if (seen.add(enriched.key)) merged.add(enriched);
         }
       }
 
@@ -419,12 +431,14 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       );
     } catch (error, stack) {
       if (!ref.mounted) return;
-      ref.read(appLogHubProvider).error(
-        'Search',
-        'Ошибка поиска "$trimmed"',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Search',
+            'Ошибка поиска "$trimmed"',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(
         isSearching: false,
         errors: List<String>.unmodifiable(['Ошибка поиска: $error']),
@@ -437,6 +451,32 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       searchQuery: '',
       searchResults: const <Track>[],
       isSearching: false,
+    );
+  }
+
+  Future<Map<String, CachedTrack>> _readOfflineCache() async {
+    try {
+      final isar = await ref.read(isarServiceProvider.future);
+      final result = <String, CachedTrack>{};
+      for (final record in isar.getAllTracksSync()) {
+        if (OfflineCachePolicy.isValidAudioFile(record.localPath)) {
+          result[record.trackKey] = record;
+        }
+      }
+      return result;
+    } catch (_) {
+      return const <String, CachedTrack>{};
+    }
+  }
+
+  static Track _mergeOfflineTrack(Track track, Map<String, CachedTrack> cache) {
+    final record = cache[track.key];
+    final path = record?.localPath;
+    if (record == null || path == null) return track;
+    return track.copyWith(
+      localPath: path,
+      bpm: track.bpm ?? record.bpm,
+      playbackSource: LocalFileSource(path),
     );
   }
 
@@ -483,10 +523,16 @@ class WaveFeedController extends Notifier<WaveFeedState> {
             trimmed,
             description: description,
           );
-          logHub.info('Playlist:yandex', 'Создан облачный плейлист: ${created.name}');
+          logHub.info(
+            'Playlist:yandex',
+            'Создан облачный плейлист: ${created.name}',
+          );
           if (ref.mounted) {
             state = state.copyWith(
-              playlists: List<Playlist>.unmodifiable([created, ...state.playlists]),
+              playlists: List<Playlist>.unmodifiable([
+                created,
+                ...state.playlists,
+              ]),
             );
           }
           return created;
@@ -578,7 +624,9 @@ class WaveFeedController extends Notifier<WaveFeedState> {
             else
               pl,
         ];
-        state = state.copyWith(playlists: List<Playlist>.unmodifiable(updatedList));
+        state = state.copyWith(
+          playlists: List<Playlist>.unmodifiable(updatedList),
+        );
         if (state.selectedPlaylist?.source == 'custom' &&
             state.selectedPlaylist?.id == playlist.id) {
           await openPlaylist(playlist);
@@ -658,18 +706,16 @@ class WaveFeedController extends Notifier<WaveFeedState> {
     if (!ref.mounted) return;
     state = state.copyWith(
       playlists: List<Playlist>.unmodifiable(
-        state.playlists
-            .where((p) => !(p.source == 'custom' && p.id == playlist.id)),
+        state.playlists.where(
+          (p) => !(p.source == 'custom' && p.id == playlist.id),
+        ),
       ),
       clearSelectedPlaylist: state.selectedPlaylist?.id == playlist.id,
     );
   }
 
   Future<void> openPlaylist(Playlist playlist) async {
-    state = state.copyWith(
-      selectedPlaylist: playlist,
-      isLoadingPlaylist: true,
-    );
+    state = state.copyWith(selectedPlaylist: playlist, isLoadingPlaylist: true);
     try {
       if (playlist.source == 'custom') {
         final isar = await ref.read(isarServiceProvider.future);
@@ -678,7 +724,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
             ? const <Track>[]
             : isar
                   .getTracksByKeysSync(rec.trackKeys)
-                  .map((c) => c.toEntity())
+                  .map((c) => c.toEntity(validateLocalPath: true))
                   .toList();
         if (!ref.mounted) return;
         state = state.copyWith(
@@ -696,29 +742,46 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       }
 
       final runtime = await ref.read(kernelProvider.future);
-      final source = MusicSourceCatalog(runtime.context).findById(playlist.source);
+      final source = MusicSourceCatalog(runtime.context)
+          .findById(playlist.source);
       if (source == null || !ref.mounted) {
         state = state.copyWith(isLoadingPlaylist: false);
         return;
       }
       final full = await source.getPlaylist(playlist.id);
       if (!ref.mounted) return;
-      ref.read(appLogHubProvider).info(
-        'Playlist:${playlist.source}',
-        'Плейлист "${full.name}": загружено ${full.tracks.length} треков.',
+      final offlineCache = await _readOfflineCache();
+      if (!ref.mounted) return;
+      final mergedTracks = List<Track>.unmodifiable(
+        full.tracks.map((track) => _mergeOfflineTrack(track, offlineCache)),
       );
+      ref
+          .read(appLogHubProvider)
+          .info(
+            'Playlist:${playlist.source}',
+            'Плейлист "${full.name}": загружено ${full.tracks.length} треков.',
+          );
       state = state.copyWith(
-        selectedPlaylist: full,
+        selectedPlaylist: Playlist(
+          id: full.id,
+          source: full.source,
+          name: full.name,
+          description: full.description,
+          coverUrl: full.coverUrl,
+          tracks: mergedTracks,
+        ),
         isLoadingPlaylist: false,
       );
     } catch (error, stack) {
       if (!ref.mounted) return;
-      ref.read(appLogHubProvider).error(
-        'Playlist:${playlist.source}',
-        'Не удалось загрузить плейлист "${playlist.name}"',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Playlist:${playlist.source}',
+            'Не удалось загрузить плейлист "${playlist.name}"',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(
         isLoadingPlaylist: false,
         errors: List<String>.unmodifiable([
@@ -730,7 +793,10 @@ class WaveFeedController extends Notifier<WaveFeedState> {
   }
 
   void closePlaylist() {
-    state = state.copyWith(clearSelectedPlaylist: true, isLoadingPlaylist: false);
+    state = state.copyWith(
+      clearSelectedPlaylist: true,
+      isLoadingPlaylist: false,
+    );
   }
 
   /// Plays the Wave queue immediately (loading it first if not loaded yet).
@@ -777,23 +843,28 @@ class WaveFeedController extends Notifier<WaveFeedState> {
         isarService: isar,
       ).toggleLike(track, liked: nextLiked);
       if (result.remoteError != null) {
-        ref.read(appLogHubProvider).warning(
-          'Likes:${track.source}',
-          'Лайк сохранён локально, но API вернул ошибку: ${result.remoteError}',
-        );
+        ref
+            .read(appLogHubProvider)
+            .warning(
+              'Likes:${track.source}',
+              'Лайк сохранён локально, но API вернул ошибку: ${result.remoteError}',
+            );
       }
     } catch (error, stack) {
-      ref.read(appLogHubProvider).error(
-        'Likes',
-        'Ошибка сохранения лайка',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Likes',
+            'Ошибка сохранения лайка',
+            error: error,
+            stackTrace: stack,
+          );
     }
   }
 
   Future<void> downloadTrack(Track track) async {
     if (state.downloadingTrackKeys.contains(track.key)) return;
+    if (OfflineCachePolicy.isValidAudioFile(track.localPath)) return;
     state = state.copyWith(
       downloadingTrackKeys: {...state.downloadingTrackKeys, track.key},
     );
@@ -813,19 +884,33 @@ class WaveFeedController extends Notifier<WaveFeedState> {
         waveTracks: List<Track>.unmodifiable(state.waveTracks.map(patch)),
         likedTracks: List<Track>.unmodifiable(state.likedTracks.map(patch)),
         searchResults: List<Track>.unmodifiable(state.searchResults.map(patch)),
+        selectedPlaylist: state.selectedPlaylist == null
+            ? null
+            : Playlist(
+                id: state.selectedPlaylist!.id,
+                source: state.selectedPlaylist!.source,
+                name: state.selectedPlaylist!.name,
+                description: state.selectedPlaylist!.description,
+                coverUrl: state.selectedPlaylist!.coverUrl,
+                tracks: state.selectedPlaylist!.tracks.map(patch).toList(),
+              ),
       );
-      ref.read(appLogHubProvider).info(
-        'Cache',
-        'Трек скачан оффлайн: ${cached.artist} — ${cached.title}'
-            '${cached.bpm != null ? ' (${cached.bpm!.round()} BPM)' : ''}',
-      );
+      ref
+          .read(appLogHubProvider)
+          .info(
+            'Cache',
+            'Трек скачан оффлайн: ${cached.artist} — ${cached.title}'
+                '${cached.bpm != null ? ' (${cached.bpm!.round()} BPM)' : ''}',
+          );
     } catch (error, stack) {
-      ref.read(appLogHubProvider).error(
-        'Cache',
-        'Ошибка скачивания "${track.title}"',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Cache',
+            'Ошибка скачивания "${track.title}"',
+            error: error,
+            stackTrace: stack,
+          );
     } finally {
       if (ref.mounted) {
         final next = Set<String>.from(state.downloadingTrackKeys)

@@ -17,12 +17,13 @@ Future<Playlist?> showCreatePlaylistDialog(
     (s) => s.sourceId == 'yandex' && s.isConnected,
   );
 
-  final result = await showDialog<
-    ({String name, String? description, bool syncToYandex})?
-  >(
-    context: context,
-    builder: (_) => _CreatePlaylistDialog(yandexConnected: yandexConnected),
-  );
+  final result =
+      await showDialog<
+        ({String name, String? description, bool syncToYandex})?
+      >(
+        context: context,
+        builder: (_) => _CreatePlaylistDialog(yandexConnected: yandexConnected),
+      );
 
   if (result == null) return null;
   return ref
@@ -32,6 +33,61 @@ Future<Playlist?> showCreatePlaylistDialog(
         description: result.description,
         syncToYandex: result.syncToYandex,
       );
+}
+
+/// Explicit destructive-action confirmation for local playlists.
+Future<bool> confirmDeletePlaylistDialog(
+  BuildContext context,
+  Playlist playlist,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogCtx) => AlertDialog(
+      key: const Key('delete-playlist-dialog'),
+      icon: Icon(
+        Icons.delete_forever_rounded,
+        color: Theme.of(dialogCtx).colorScheme.error,
+      ),
+      title: Text('Удалить плейлист «${playlist.name}»?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            playlist.tracks.isNotEmpty
+                ? 'Будут удалены название, описание и список из '
+                      '${playlist.tracks.length} треков.'
+                : 'Будут удалены название, описание и сохранённый список треков.',
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Сами аудиофайлы и треки, скачанные для оффлайн-прослушивания, '
+            'останутся в медиатеке. Это действие нельзя отменить.',
+            style: Theme.of(dialogCtx).textTheme.bodySmall,
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const Key('delete-playlist-cancel'),
+          onPressed: () => Navigator.of(dialogCtx).pop(false),
+          child: const Text('Оставить'),
+        ),
+        FilledButton.icon(
+          key: const Key('delete-playlist-confirm'),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogCtx).colorScheme.error,
+            foregroundColor: Theme.of(dialogCtx).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.of(dialogCtx).pop(true),
+          icon: const Icon(Icons.delete_forever_rounded, size: 18),
+          label: const Text('Удалить плейлист'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
 }
 
 class _CreatePlaylistDialog extends StatefulWidget {
@@ -136,7 +192,9 @@ Future<void> showAddToPlaylistSheet(
       .where(
         (p) =>
             p.source == 'custom' ||
-            (p.source == 'yandex' && track.source == 'yandex' && !p.id.contains(':')),
+            (p.source == 'yandex' &&
+                track.source == 'yandex' &&
+                !p.id.contains(':')),
       )
       .toList();
 
@@ -192,11 +250,7 @@ Future<void> showAddToPlaylistSheet(
                     .addTrackToPlaylist(created, track);
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Добавлено в «${created.name}»',
-                      ),
-                    ),
+                    SnackBar(content: Text('Добавлено в «${created.name}»')),
                   );
                 }
               }
@@ -231,7 +285,9 @@ Future<void> showAddToPlaylistSheet(
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      pl.source == 'custom' ? 'Локальный плейлист' : 'Яндекс.Музыка',
+                      pl.source == 'custom'
+                          ? 'Локальный плейлист'
+                          : 'Яндекс.Музыка',
                     ),
                     onTap: () async {
                       Navigator.of(sheetCtx).pop();

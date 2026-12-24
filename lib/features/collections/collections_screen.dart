@@ -6,6 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
+import '../wave/playlist_preferences.dart';
 import '../wave/wave_controller.dart';
 
 /// Dedicated "Коллекция" playlists gallery displaying all playlists across
@@ -21,6 +22,7 @@ class CollectionsScreen extends ConsumerStatefulWidget {
 class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
   String _search = '';
   String? _sourceFilter;
+  bool _showHidden = false;
 
   @override
   Widget build(BuildContext context) {
@@ -29,12 +31,16 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     final feedNotifier = ref.read(waveFeedControllerProvider.notifier);
     final playerNotifier = ref.read(playerControllerProvider.notifier);
     final playerState = ref.watch(playerControllerProvider);
+    final hiddenPlaylists = ref.watch(hiddenPlaylistsProvider);
+    final hiddenPlaylistsNotifier = ref.read(hiddenPlaylistsProvider.notifier);
 
     final selected = feed.selectedPlaylist;
 
     if (selected != null) {
+      final selectedHidden = hiddenPlaylists.contains(selected.key);
       return _PlaylistDetailView(
         playlist: selected,
+        isHidden: selectedHidden,
         isLoading: feed.isLoadingPlaylist,
         currentTrackKey: playerState.currentTrack?.key,
         isPlaying: playerState.isPlaying,
@@ -48,21 +54,55 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
         onRemoveTrack: selected.source == 'custom'
             ? (track) => feedNotifier.removeTrackFromPlaylist(selected, track)
             : null,
+        onToggleHidden: () => selectedHidden
+            ? hiddenPlaylistsNotifier.show(selected.key)
+            : hiddenPlaylistsNotifier.hide(selected.key),
         onDeletePlaylist: selected.source == 'custom'
-            ? () => feedNotifier.deletePlaylist(selected)
+            ? () async {
+                final confirmed = await confirmDeletePlaylistDialog(
+                  context,
+                  selected,
+                );
+                if (!confirmed) return;
+                await feedNotifier.deletePlaylist(selected);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Плейлист «${selected.name}» удалён'),
+                    ),
+                  );
+                }
+              }
             : null,
       );
     }
 
     final q = _search.trim().toLowerCase();
+    final hiddenCount = feed.playlists
+        .where((playlist) => hiddenPlaylists.contains(playlist.key))
+        .length;
     final playlists = feed.playlists.where((pl) {
+      final isHidden = hiddenPlaylists.contains(pl.key);
+      if (_showHidden != isHidden) return false;
       if (_sourceFilter != null && pl.source != _sourceFilter) return false;
       if (q.isNotEmpty) {
-        final hay = '${pl.name} ${pl.description ?? ''} ${pl.source}'.toLowerCase();
+        final hay = '${pl.name} ${pl.description ?? ''} ${pl.source}'
+            .toLowerCase();
         if (!hay.contains(q)) return false;
       }
       return true;
     }).toList();
+
+    Future<void> deletePlaylistWithConfirmation(Playlist playlist) async {
+      final confirmed = await confirmDeletePlaylistDialog(context, playlist);
+      if (!confirmed) return;
+      await feedNotifier.deletePlaylist(playlist);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Плейлист «${playlist.name}» удалён')),
+        );
+      }
+    }
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -140,6 +180,29 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                           ),
                           const SizedBox(width: 6),
                         ],
+                        const SizedBox(width: 2),
+                        FilterChip(
+                          key: const Key('collections-show-hidden'),
+                          avatar: Icon(
+                            _showHidden
+                                ? Icons.visibility_rounded
+                                : Icons.visibility_off_outlined,
+                            size: 16,
+                          ),
+                          label: Text('Скрытые ($hiddenCount)'),
+                          selected: _showHidden,
+                          onSelected: (selected) =>
+                              setState(() => _showHidden = selected),
+                        ),
+                        if (hiddenCount > 0) ...[
+                          const SizedBox(width: 6),
+                          ActionChip(
+                            key: const Key('collections-unhide-all'),
+                            avatar: const Icon(Icons.restore_rounded, size: 16),
+                            label: const Text('Вернуть все'),
+                            onPressed: hiddenPlaylistsNotifier.unhideAll,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -168,13 +231,17 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              'Ваша коллекция плейлистов',
+                              _showHidden
+                                  ? 'Скрытых плейлистов нет'
+                                  : 'Ваша коллекция плейлистов',
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Создайте собственный мультисервисный плейлист или подключите Яндекс.Музыку, Spotify и YouTube Music.',
+                              _showHidden
+                                  ? 'Скрытые карточки не удалены: их можно вернуть в коллекцию в любой момент.'
+                                  : 'Создайте собственный мультисервисный плейлист или подключите Яндекс.Музыку, Spotify и YouTube Music.',
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
@@ -208,7 +275,19 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                   return _PlaylistGridCard(
                     key: Key('collection-card-${pl.key}'),
                     playlist: pl,
+                    isHidden: hiddenPlaylists.contains(pl.key),
                     onOpen: () => feedNotifier.openPlaylist(pl),
+                    onToggleHidden: () {
+                      final isHidden = hiddenPlaylists.contains(pl.key);
+                      if (isHidden) {
+                        hiddenPlaylistsNotifier.show(pl.key);
+                      } else {
+                        hiddenPlaylistsNotifier.hide(pl.key);
+                      }
+                    },
+                    onDelete: pl.source == 'custom'
+                        ? () => deletePlaylistWithConfirmation(pl)
+                        : null,
                   );
                 }, childCount: playlists.length),
               ),
@@ -223,11 +302,17 @@ class _PlaylistGridCard extends StatefulWidget {
   const _PlaylistGridCard({
     super.key,
     required this.playlist,
+    required this.isHidden,
     required this.onOpen,
+    required this.onToggleHidden,
+    required this.onDelete,
   });
 
   final Playlist playlist;
+  final bool isHidden;
   final VoidCallback onOpen;
+  final VoidCallback onToggleHidden;
+  final VoidCallback? onDelete;
 
   @override
   State<_PlaylistGridCard> createState() => _PlaylistGridCardState();
@@ -247,7 +332,11 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
       const Color(0xFF1A1E2E),
       0.55 + (seedHash % 20) / 100,
     )!;
-    final gradB = Color.lerp(tokens.accentSecondary, const Color(0xFF10131F), 0.72)!;
+    final gradB = Color.lerp(
+      tokens.accentSecondary,
+      const Color(0xFF10131F),
+      0.72,
+    )!;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -309,6 +398,33 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                       ),
                     ),
                     Positioned(
+                      top: 4,
+                      right: 4,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _PlaylistCardAction(
+                            key: Key('collection-hide-${pl.key}'),
+                            tooltip: widget.isHidden
+                                ? 'Вернуть в коллекцию'
+                                : 'Скрыть из коллекции',
+                            icon: widget.isHidden
+                                ? Icons.visibility_rounded
+                                : Icons.visibility_off_outlined,
+                            onTap: widget.onToggleHidden,
+                          ),
+                          if (widget.onDelete != null)
+                            _PlaylistCardAction(
+                              key: Key('collection-delete-${pl.key}'),
+                              tooltip: 'Удалить локальный плейлист',
+                              icon: Icons.delete_outline_rounded,
+                              color: const Color(0xFFFF8A8A),
+                              onTap: widget.onDelete!,
+                            ),
+                        ],
+                      ),
+                    ),
+                    Positioned(
                       right: 8,
                       bottom: 8,
                       child: AnimatedOpacity(
@@ -350,9 +466,8 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
               pl.name,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontSize: 13.5,
-              ),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontSize: 13.5),
             ),
             const SizedBox(height: 2),
             Text(
@@ -363,11 +478,45 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                   : _sourceLabel(pl.source),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontSize: 11,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontSize: 11),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PlaylistCardAction extends StatelessWidget {
+  const _PlaylistCardAction({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.color = Colors.white,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: const Color(0xCC0D0F16),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 30,
+            height: 30,
+            child: Icon(icon, size: 16, color: color),
+          ),
         ),
       ),
     );
@@ -411,6 +560,7 @@ class _GradientCover extends StatelessWidget {
 class _PlaylistDetailView extends StatelessWidget {
   const _PlaylistDetailView({
     required this.playlist,
+    required this.isHidden,
     required this.isLoading,
     required this.currentTrackKey,
     required this.isPlaying,
@@ -418,11 +568,13 @@ class _PlaylistDetailView extends StatelessWidget {
     required this.onPlayAll,
     required this.onPlayIndex,
     required this.onToggleLike,
+    required this.onToggleHidden,
     this.onRemoveTrack,
     this.onDeletePlaylist,
   });
 
   final Playlist playlist;
+  final bool isHidden;
   final bool isLoading;
   final String? currentTrackKey;
   final bool isPlaying;
@@ -430,6 +582,7 @@ class _PlaylistDetailView extends StatelessWidget {
   final VoidCallback? onPlayAll;
   final ValueChanged<int> onPlayIndex;
   final ValueChanged<Track> onToggleLike;
+  final VoidCallback onToggleHidden;
   final ValueChanged<Track>? onRemoveTrack;
   final VoidCallback? onDeletePlaylist;
 
@@ -455,8 +608,20 @@ class _PlaylistDetailView extends StatelessWidget {
                 label: const Text('Играть все'),
               ),
             ),
+          IconButton(
+            key: const Key('collection-detail-hide'),
+            tooltip: isHidden ? 'Вернуть в коллекцию' : 'Скрыть из коллекции',
+            onPressed: onToggleHidden,
+            icon: Icon(
+              isHidden
+                  ? Icons.visibility_rounded
+                  : Icons.visibility_off_outlined,
+              size: 20,
+            ),
+          ),
           if (onDeletePlaylist != null)
             IconButton(
+              key: const Key('collection-detail-delete'),
               tooltip: 'Удалить плейлист',
               onPressed: onDeletePlaylist,
               icon: const Icon(Icons.delete_outline_rounded, size: 20),

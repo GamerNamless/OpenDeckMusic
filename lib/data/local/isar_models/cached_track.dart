@@ -1,6 +1,8 @@
 import 'package:isar_community/isar.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
+import '../../../domain/audio/offline_cache_policy.dart';
+
 part 'cached_track.g.dart';
 
 @collection
@@ -102,22 +104,30 @@ class CachedTrack {
       ..cachedAt = (cachedAt ?? DateTime.now()).toUtc();
   }
 
-  Track toEntity({bool isLiked = false}) => Track(
-    sourceId: sourceId,
-    source: source,
-    title: title,
-    artist: artist,
-    album: album,
-    coverUrl: coverUrl,
-    durationMs: durationMs,
-    localPath: localPath,
-    bpm: bpm,
-    isLiked: isLiked,
-    tags: List<String>.unmodifiable(tags),
-    year: year,
-    explicit: explicit,
-    label: label,
-    bitrateKbps: bitrateKbps,
-    playbackSource: localPath != null ? LocalFileSource(localPath!) : null,
-  );
+  Track toEntity({bool isLiked = false, bool validateLocalPath = false}) {
+    final effectiveLocalPath =
+        validateLocalPath && !OfflineCachePolicy.isValidAudioFile(localPath)
+        ? null
+        : localPath;
+    return Track(
+      sourceId: sourceId,
+      source: source,
+      title: title,
+      artist: artist,
+      album: album,
+      coverUrl: coverUrl,
+      durationMs: durationMs,
+      localPath: effectiveLocalPath,
+      bpm: bpm,
+      isLiked: isLiked,
+      tags: List<String>.unmodifiable(tags),
+      year: year,
+      explicit: explicit,
+      label: label,
+      bitrateKbps: bitrateKbps,
+      playbackSource: effectiveLocalPath != null
+          ? LocalFileSource(effectiveLocalPath)
+          : null,
+    );
+  }
 }

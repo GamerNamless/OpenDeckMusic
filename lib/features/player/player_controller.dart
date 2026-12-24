@@ -14,6 +14,7 @@ import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/system/background_mode.dart';
 import '../../data/repositories/queue_repository.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../../domain/usecases/download_track.dart';
 import 'playback_session.dart';
 
@@ -636,16 +637,26 @@ class PlayerController extends Notifier<PlayerUiState> {
     // 1. Offline-first: cached/local file wins when present AND genuinely audio
     // (auto-heals corrupt XML/HTML files saved by older builds).
     final localPath = track.localPath;
-    if (localPath != null &&
-        localPath.isNotEmpty &&
-        File(localPath).existsSync()) {
-      if (_isValidAudioFile(File(localPath))) {
-        return LocalFileSource(localPath);
-      }
+    if (OfflineCachePolicy.isValidAudioFile(localPath)) {
+      return LocalFileSource(localPath!);
+    }
+    if (localPath != null && localPath.isNotEmpty) {
       // Self-heal corrupt XML/JSON cache file so playback recovers online.
       try {
         File(localPath).deleteSync();
       } catch (_) {}
+      state = state.copyWith(
+        queue: List<Track>.unmodifiable([
+          for (var i = 0; i < state.queue.length; i++)
+            if (i == state.currentIndex && state.queue[i].key == track.key)
+              state.queue[i].copyWith(
+                clearLocalPath: true,
+                clearPlaybackSource: true,
+              )
+            else
+              state.queue[i],
+        ]),
+      );
       ref
           .read(appLogHubProvider)
           .warning(
@@ -761,28 +772,6 @@ class PlayerController extends Notifier<PlayerUiState> {
         .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
         .replaceAll(RegExp(r'[^a-zа-яё0-9]+', unicode: true), ' ')
         .trim();
-  }
-
-  static bool _isValidAudioFile(File file) {
-    try {
-      final length = file.lengthSync();
-      if (length < 128) return false;
-      final raf = file.openSync();
-      try {
-        final head = raf.readSync(32);
-        for (final b in head) {
-          if (b == 0x20 || b == 0x0A || b == 0x0D || b == 0x09) continue;
-          // Starts with '<' (XML/HTML) or '{' (JSON) -> NOT audio!
-          if (b == 0x3C || b == 0x7B) return false;
-          break;
-        }
-        return true;
-      } finally {
-        raf.closeSync();
-      }
-    } catch (_) {
-      return false;
-    }
   }
 
   Future<void> togglePlayPause() async {
@@ -986,6 +975,7 @@ class PlayerController extends Notifier<PlayerUiState> {
   Future<void> downloadCurrentTrack() async {
     final track = state.currentTrack;
     if (track == null || state.isDownloadingCurrent) return;
+    if (OfflineCachePolicy.isValidAudioFile(track.localPath)) return;
 
     state = state.copyWith(isDownloadingCurrent: true, clearError: true);
     try {

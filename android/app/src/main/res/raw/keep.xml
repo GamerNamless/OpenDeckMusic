@@ -3,4 +3,4 @@
      (MediaControl.androidIcon); audio_service's built-ins are also looked up
      dynamically, so release resource shrinking cannot see either usage. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/ic_shuffle,@drawable/ic_shuffle_off,@drawable/ic_repeat,@drawable/ic_repeat_one,@drawable/ic_repeat_off,@drawable/ic_stat_opendeck,@drawable/audio_service_fast_forward,@drawable/audio_service_fast_rewind,@drawable/audio_service_pause,@drawable/audio_service_play_arrow,@drawable/audio_service_skip_next,@drawable/audio_service_skip_previous,@drawable/audio_service_stop" />
+    tools:keep="@drawable/ic_shuffle,@drawable/ic_repeat,@drawable/ic_repeat_one,@drawable/ic_stat_opendeck,@drawable/audio_service_fast_forward,@drawable/audio_service_fast_rewind,@drawable/audio_service_pause,@drawable/audio_service_play_arrow,@drawable/audio_service_skip_next,@drawable/audio_service_skip_previous,@drawable/audio_service_stop" />

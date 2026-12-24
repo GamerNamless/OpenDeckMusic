@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
@@ -86,10 +85,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final filter = ref.watch(libraryFilterProvider);
     final filterNotifier = ref.read(libraryFilterProvider.notifier);
     final tracksAsync = ref.watch(libraryTracksProvider);
-    final allTracks = ref.watch(libraryAllTracksProvider).value ?? const <Track>[];
+    final allTracks =
+        ref.watch(libraryAllTracksProvider).value ?? const <Track>[];
 
     final offlineCount = allTracks
-        .where((t) => t.localPath != null && File(t.localPath!).existsSync())
+        .where((t) => OfflineCachePolicy.isValidAudioFile(t.localPath))
         .length;
     final artistsCount = allTracks.map((t) => t.artist).toSet().length;
     final activeCount = _activeFilterCount(filter);
@@ -104,10 +104,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             if (allTracks.isNotEmpty)
               Text(
                 'Треков: ${allTracks.length} • Артистов: $artistsCount • Оффлайн: $offlineCount',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontSize: 11,
-                  color: tokens.textSecondary,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(fontSize: 11, color: tokens.textSecondary),
               ),
           ],
         ),
@@ -124,7 +122,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   child: Row(
                     children: [
                       if (filter.sortMode == mode)
-                        Icon(Icons.check_rounded, size: 16, color: tokens.accent)
+                        Icon(
+                          Icons.check_rounded,
+                          size: 16,
+                          color: tokens.accent,
+                        )
                       else
                         const SizedBox(width: 16),
                       const SizedBox(width: 8),
@@ -348,9 +350,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
                     final track = tracks[index];
-                    final isOfflineReady =
-                        track.localPath != null &&
-                        File(track.localPath!).existsSync();
+                    final isOfflineReady = OfflineCachePolicy.isValidAudioFile(
+                      track.localPath,
+                    );
 
                     return HoverLiftCard(
                       borderRadius: 11,
@@ -406,7 +408,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 10.5,
-                                    color: tokens.accent.withValues(alpha: 0.85),
+                                    color: tokens.accent.withValues(
+                                      alpha: 0.85,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -444,15 +448,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 height: 30,
                               ),
                               padding: EdgeInsets.zero,
-                              onPressed: () => _showTrackMetadataSheet(
-                                context,
-                                ref,
-                                track,
-                              ),
-                              icon: const Icon(
-                                Icons.sell_outlined,
-                                size: 16,
-                              ),
+                              onPressed: () =>
+                                  _showTrackMetadataSheet(context, ref, track),
+                              icon: const Icon(Icons.sell_outlined, size: 16),
                             ),
                           ],
                         ),
@@ -696,9 +694,8 @@ class _LibraryFiltersMenuContentState
                   children: [
                     Text(
                       'Фильтры медиатеки',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     Text(
                       'Треков: ${widget.totalTracks} • Артистов: ${widget.artistsCount}',
@@ -731,7 +728,8 @@ class _LibraryFiltersMenuContentState
                 key: const Key('filter-sub-status'),
                 icon: Icons.check_circle_outline_rounded,
                 title: 'Статус и наличие',
-                badge: (filter.offlineOnly ? 1 : 0) + (filter.likedOnly ? 1 : 0),
+                badge:
+                    (filter.offlineOnly ? 1 : 0) + (filter.likedOnly ? 1 : 0),
                 initiallyExpanded: _expandStatus,
                 onExpansionChanged: (v) => setState(() => _expandStatus = v),
                 child: Wrap(
@@ -747,7 +745,10 @@ class _LibraryFiltersMenuContentState
                     ),
                     FilterChip(
                       key: const Key('library-filter-liked'),
-                      avatar: const Icon(Icons.favorite_outline_rounded, size: 15),
+                      avatar: const Icon(
+                        Icons.favorite_outline_rounded,
+                        size: 15,
+                      ),
                       label: const Text('Любимые'),
                       selected: filter.likedOnly,
                       onSelected: filterNotifier.setLikedOnly,
@@ -839,17 +840,20 @@ class _LibraryFiltersMenuContentState
                           ActionChip(
                             visualDensity: VisualDensity.compact,
                             label: const Text('Чилл 60–95'),
-                            onPressed: () => filterNotifier.applyBpmMood(60, 95),
+                            onPressed: () =>
+                                filterNotifier.applyBpmMood(60, 95),
                           ),
                           ActionChip(
                             visualDensity: VisualDensity.compact,
                             label: const Text('Ритм 95–130'),
-                            onPressed: () => filterNotifier.applyBpmMood(95, 130),
+                            onPressed: () =>
+                                filterNotifier.applyBpmMood(95, 130),
                           ),
                           ActionChip(
                             visualDensity: VisualDensity.compact,
                             label: const Text('Драйв 130–200'),
-                            onPressed: () => filterNotifier.applyBpmMood(130, 200),
+                            onPressed: () =>
+                                filterNotifier.applyBpmMood(130, 200),
                           ),
                         ],
                       ),
@@ -957,7 +961,10 @@ class _FilterSubSection extends StatelessWidget {
               ),
               if (badge > 0)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: tokens.accent.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(10),
@@ -973,9 +980,7 @@ class _FilterSubSection extends StatelessWidget {
                 ),
             ],
           ),
-          children: [
-            Align(alignment: Alignment.centerLeft, child: child),
-          ],
+          children: [Align(alignment: Alignment.centerLeft, child: child)],
         ),
       ),
     );

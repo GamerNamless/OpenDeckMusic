@@ -28,6 +28,7 @@ class PluginDescriptor {
     this.isCore = false,
     this.isDebug = false,
     this.isConfigurable = false,
+    this.isBuiltIn = true,
   });
 
   final String id;
@@ -38,6 +39,7 @@ class PluginDescriptor {
   final bool isCore;
   final bool isDebug;
   final bool isConfigurable;
+  final bool isBuiltIn;
 }
 
 /// Complete registry of ALL built-in OpenDeck Music plugins embedded into the
@@ -188,6 +190,7 @@ abstract final class PluginCatalog {
           : PluginCategory.tools,
       description: 'Пользовательский плагин, подключённый через YAML-профиль.',
       icon: Icons.extension_rounded,
+      isBuiltIn: false,
     );
   }
 }

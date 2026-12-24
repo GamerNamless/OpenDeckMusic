@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +32,7 @@ class ManagedPluginInfo {
     required this.isRegistered,
     required this.version,
     required this.config,
+    required this.autostart,
   });
 
   final String id;
@@ -36,6 +40,7 @@ class ManagedPluginInfo {
   final bool isRegistered;
   final String? version;
   final Map<String, Object?> config;
+  final bool autostart;
 }
 
 /// Immutable snapshot of kernel state for UI diagnostics (Settings screen).
@@ -61,6 +66,8 @@ class KernelRuntimeState {
 
   bool get isStubMounted => mountedPluginIds.contains(StubProbePlugin.pluginId);
 
+  int get autostartCount => plugins.where((plugin) => plugin.autostart).length;
+
   /// Live map of pluginId -> `filterAds` flag for all mounted streaming sources.
   Map<String, bool> get sourceAdFilterStates {
     final result = <String, bool>{};
@@ -80,8 +87,8 @@ class KernelRuntimeState {
 /// Resolves the platform-appropriate YAML profile asset path.
 String resolveProfileAssetPath(TargetPlatform platform) {
   return switch (platform) {
-    TargetPlatform.android || TargetPlatform.iOS =>
-      'profiles/profile.mobile.yaml',
+    TargetPlatform.android ||
+    TargetPlatform.iOS => 'profiles/profile.mobile.yaml',
     TargetPlatform.windows ||
     TargetPlatform.macOS ||
     TargetPlatform.linux ||
@@ -102,11 +109,20 @@ final tokenVaultProvider = Provider<TokenVault>((ref) => SecureTokenVault());
 /// `player:audio_service` does not touch OS audio hardware during tests.
 final playerServiceOverrideProvider = Provider<PlayerService?>((ref) => null);
 
+/// Persisted plugin preferences (autostart + per-plugin config overrides).
+///
+/// Defaults to in-memory/no persistence so tests never touch the real user
+/// profile. `main.dart` overrides this with the file in Application Support.
+final pluginPreferencesFileProvider = FutureProvider<File?>(
+  (ref) async => null,
+);
+
 class KernelController extends AsyncNotifier<KernelRuntimeState> {
   PluginManager? _manager;
   ProfileConfig? _profile;
   MountProfileReport? _initialReport;
   PluginRegistry? _registry;
+  final Map<String, bool> _autostartOverrides = <String, bool>{};
 
   @override
   Future<KernelRuntimeState> build() async {
@@ -164,9 +180,11 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     final yamlContent = await loader(assetPath);
     final profile = ProfileLoader.parseYaml(yamlContent);
     _profile = profile;
+    await _loadPluginPreferences();
 
+    final launchProfile = _buildLaunchProfile(profile, registry);
     final report = await manager.mountProfile(
-      profile,
+      launchProfile,
       registry,
       strict: false,
     );
@@ -178,6 +196,133 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     );
 
     return _snapshot();
+  }
+
+  Future<void> _loadPluginPreferences() async {
+    try {
+      final file = await ref.read(pluginPreferencesFileProvider.future);
+      if (file == null || !file.existsSync()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return;
+      final autostart = decoded['autostart'];
+      if (autostart is Map) {
+        _autostartOverrides.clear();
+        for (final entry in autostart.entries) {
+          if (entry.value is bool) {
+            _autostartOverrides[entry.key.toString()] = entry.value as bool;
+          }
+        }
+      }
+      final config = decoded['config'];
+      if (config is Map) {
+        _configOverrides.clear();
+        for (final entry in config.entries) {
+          if (entry.value is Map) {
+            _configOverrides[entry.key.toString()] = Map<String, Object?>.from(
+              entry.value as Map,
+            );
+          }
+        }
+      }
+    } catch (_) {
+      // Corrupt preferences should never prevent the app from starting.
+    }
+  }
+
+  Future<void> _savePluginPreferences() async {
+    try {
+      final file = await ref.read(pluginPreferencesFileProvider.future);
+      if (file == null) return;
+      if (!file.parent.existsSync()) file.parent.createSync(recursive: true);
+      // Sync write: data is guaranteed saved before the switch gesture returns
+      // and no file handle is left pending when the app exits immediately.
+      file.writeAsStringSync(
+        jsonEncode(<String, dynamic>{
+          'version': 1,
+          'autostart': _autostartOverrides,
+          'config': _configOverrides,
+        }),
+        flush: true,
+      );
+    } catch (_) {
+      // Preferences stay active for this session if disk persistence fails.
+    }
+  }
+
+  bool _isAutostartEnabled(String pluginId) {
+    final override = _autostartOverrides[pluginId];
+    if (override != null) return override;
+    final profile = _profile;
+    if (profile == null) return false;
+    for (final entry in profile.plugins) {
+      if (entry.id == pluginId) return entry.enabled;
+    }
+    return false;
+  }
+
+  /// Applies persisted autostart switches and config overrides to the YAML
+  /// profile. All registered built-ins (even ones absent from the platform
+  /// profile) become available when the user opts into autostart.
+  ProfileConfig _buildLaunchProfile(
+    ProfileConfig profile,
+    PluginRegistry registry,
+  ) {
+    final entries = <ProfilePluginEntry>[];
+    final seen = <String>{};
+    for (final entry in profile.plugins) {
+      seen.add(entry.id);
+      final autostart = _autostartOverrides[entry.id] ?? entry.enabled;
+      final config = <String, Object?>{
+        ...entry.config,
+        ...?_configOverrides[entry.id],
+      };
+      entries.add(
+        ProfilePluginEntry(
+          id: entry.id,
+          enabled: entry.enabled && autostart,
+          config: Map<String, Object?>.unmodifiable(config),
+        ),
+      );
+    }
+    for (final id in PluginCatalog.allBuiltInIds) {
+      if (seen.contains(id) || !registry.has(id)) continue;
+      if (_autostartOverrides[id] != true) continue;
+      entries.add(
+        ProfilePluginEntry(
+          id: id,
+          enabled: true,
+          config: Map<String, Object?>.unmodifiable(
+            _configOverrides[id] ?? const <String, Object?>{},
+          ),
+        ),
+      );
+    }
+    return ProfileConfig(
+      name: profile.name,
+      plugins: List<ProfilePluginEntry>.unmodifiable(entries),
+    );
+  }
+
+  /// Toggles whether a plugin is mounted automatically on the next launch.
+  /// It does not start/stop the plugin right now — use [setPluginEnabled]
+  /// (the power switch on the Plugins page) for that.
+  Future<void> setPluginAutostart(
+    String pluginId, {
+    required bool enabled,
+  }) async {
+    final manager = _manager;
+    final registry = _registry;
+    if (manager == null || registry == null || !registry.has(pluginId)) return;
+    _autostartOverrides[pluginId] = enabled;
+    // Update the UI immediately; persistence is a tiny JSON write right after.
+    state = AsyncData(_snapshot());
+    ref
+        .read(appLogHubProvider)
+        .info(
+          'Kernel',
+          'Автозапуск $pluginId: ${enabled ? 'включён' : 'выключен'}',
+        );
+    await _savePluginPreferences();
   }
 
   /// Mounts or unmounts any registered plugin dynamically from Settings.
@@ -249,15 +394,22 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     if (manager == null || registry == null || !registry.has(pluginId)) return;
 
     final logHub = ref.read(appLogHubProvider);
-    final merged = <String, Object?>{..._effectiveConfigFor(pluginId), ...patch};
+    final merged = <String, Object?>{
+      ..._effectiveConfigFor(pluginId),
+      ...patch,
+    };
     _configOverrides[pluginId] = Map<String, Object?>.unmodifiable(merged);
+    await _savePluginPreferences();
 
     try {
       if (manager.isMounted(pluginId)) {
         await manager.unmount(pluginId);
         await manager.mount(registry.create(pluginId), config: merged);
       }
-      logHub.info('Kernel', 'Обновлён конфиг $pluginId: ${patch.keys.join(', ')}');
+      logHub.info(
+        'Kernel',
+        'Обновлён конфиг $pluginId: ${patch.keys.join(', ')}',
+      );
       state = AsyncData(_snapshot());
     } catch (error, stack) {
       logHub.error(
@@ -305,7 +457,9 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     String pluginId, {
     required bool filterAds,
   }) async {
-    await updatePluginConfig(pluginId, <String, Object?>{'filterAds': filterAds});
+    await updatePluginConfig(pluginId, <String, Object?>{
+      'filterAds': filterAds,
+    });
   }
 
   KernelRuntimeState _snapshot() {
@@ -329,6 +483,7 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
           isRegistered: registry.has(id),
           version: manager.getPlugin(id)?.version,
           config: _effectiveConfigFor(id),
+          autostart: _isAutostartEnabled(id),
         ),
     ];
 

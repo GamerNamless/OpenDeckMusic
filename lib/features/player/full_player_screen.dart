@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +6,7 @@ import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/app_backdrop.dart';
 import '../../shared/widgets/mini_player_bar.dart';
 import '../../shared/widgets/smooth_animations.dart';
@@ -234,8 +233,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
           0.0,
           maxMs,
         );
-    final isOffline =
-        track?.localPath != null && File(track!.localPath!).existsSync();
+    final isOffline = OfflineCachePolicy.isValidAudioFile(track?.localPath);
 
     final artwork = _buildArtwork(
       context,
@@ -344,9 +342,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     IconButton(
                       key: const Key('full-player-download'),
                       tooltip: isOffline
-                          ? 'Доступно оффлайн'
+                          ? 'Уже сохранено оффлайн'
                           : 'Скачать оффлайн (кэш + BPM)',
-                      onPressed: controller.downloadCurrentTrack,
+                      onPressed: isOffline
+                          ? null
+                          : controller.downloadCurrentTrack,
                       icon: Icon(
                         isOffline
                             ? Icons.offline_pin_rounded

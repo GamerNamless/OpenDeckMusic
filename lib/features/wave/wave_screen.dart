@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +5,7 @@ import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import 'playlist_dialogs.dart';
@@ -264,9 +263,16 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                           IconButton(
                             key: const Key('playlist-delete-btn'),
                             tooltip: 'Удалить плейлист',
-                            onPressed: () => feedNotifier.deletePlaylist(
-                              feed.selectedPlaylist!,
-                            ),
+                            onPressed: () async {
+                              final playlist = feed.selectedPlaylist!;
+                              final confirmed =
+                                  await confirmDeletePlaylistDialog(
+                                    context,
+                                    playlist,
+                                  );
+                              if (!confirmed) return;
+                              await feedNotifier.deletePlaylist(playlist);
+                            },
                             icon: const Icon(Icons.delete_outline_rounded),
                           ),
                         if (feed.selectedPlaylist!.tracks.isNotEmpty)
@@ -681,8 +687,7 @@ class _TrackCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isOffline =
-        track.localPath != null && File(track.localPath!).existsSync();
+    final isOffline = OfflineCachePolicy.isValidAudioFile(track.localPath);
 
     return HoverLiftCard(
       selected: isCurrent,

@@ -444,11 +444,16 @@ const Set<MediaAction> mediaNotificationSystemActions = <MediaAction>{
   MediaAction.seekBackward,
 };
 
-/// Compact (collapsed) Android notification shows previous / play-pause / next.
-const List<int> mediaNotificationCompactIndices = <int>[1, 2, 3];
+/// Compact Android notification shows previous / play-pause / next.
+///
+/// audio_service builds the compact view from its *native* action list, while
+/// custom shuffle/repeat actions live in PlaybackState custom actions. Keeping
+/// the three native controls first makes indices valid on every Android
+/// version instead of pointing past the native action list.
+const List<int> mediaNotificationCompactIndices = <int>[0, 1, 2];
 
-/// Notification actions in the order used by the Android compact layout:
-/// shuffle, previous, play/pause, next, repeat.
+/// Notification actions: standard transport first (valid compact slots), then
+/// optional shuffle/repeat custom actions for the expanded panel.
 List<MediaControl> buildMediaNotificationControls({
   required bool playing,
   required bool shuffleEnabled,
@@ -460,21 +465,19 @@ List<MediaControl> buildMediaNotificationControls({
     MediaControlRepeatMode.one => 'Повтор: трек',
   };
   final repeatIcon = switch (repeatMode) {
-    MediaControlRepeatMode.off => 'drawable/ic_repeat_off',
+    MediaControlRepeatMode.off ||
     MediaControlRepeatMode.all => 'drawable/ic_repeat',
     MediaControlRepeatMode.one => 'drawable/ic_repeat_one',
   };
   return <MediaControl>[
-    MediaControl.custom(
-      androidIcon: shuffleEnabled
-          ? 'drawable/ic_shuffle'
-          : 'drawable/ic_shuffle_off',
-      label: shuffleEnabled ? 'Перемешивание: вкл' : 'Перемешивание: выкл',
-      name: 'toggleShuffle',
-    ),
     MediaControl.skipToPrevious,
     if (playing) MediaControl.pause else MediaControl.play,
     MediaControl.skipToNext,
+    MediaControl.custom(
+      androidIcon: 'drawable/ic_shuffle',
+      label: shuffleEnabled ? 'Перемешивание: вкл' : 'Перемешивание: выкл',
+      name: 'toggleShuffle',
+    ),
     MediaControl.custom(
       androidIcon: repeatIcon,
       label: repeatLabel,

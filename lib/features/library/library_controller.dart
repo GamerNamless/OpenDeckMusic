@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/di/database_provider.dart';
 import '../../data/local/isar_models/cached_track.dart';
+import '../../domain/audio/offline_cache_policy.dart';
 import '../wave/wave_controller.dart';
 
 enum LibrarySortMode {
@@ -136,6 +135,7 @@ final libraryAllTracksProvider = FutureProvider<List<Track>>((ref) async {
   for (final rec in isar.getAllTracksSync()) {
     byKey[rec.trackKey] = rec.toEntity(
       isLiked: likedKeys.contains(rec.trackKey),
+      validateLocalPath: true,
     );
   }
 
@@ -157,7 +157,10 @@ final libraryAllTracksProvider = FutureProvider<List<Track>>((ref) async {
       explicit: existing.explicit || live.explicit,
       tags: List<String>.unmodifiable(mergedTags),
       isLiked:
-          forceLiked || existing.isLiked || live.isLiked || likedKeys.contains(live.key),
+          forceLiked ||
+          existing.isLiked ||
+          live.isLiked ||
+          likedKeys.contains(live.key),
     );
   }
 
@@ -195,12 +198,12 @@ final libraryTracksProvider = FutureProvider<List<Track>>((ref) async {
   final q = filter.query.trim().toLowerCase();
 
   final filtered = allTracks.where((track) {
-    if (filter.selectedSource != null && track.source != filter.selectedSource) {
+    if (filter.selectedSource != null &&
+        track.source != filter.selectedSource) {
       return false;
     }
     if (filter.offlineOnly) {
-      final hasFile =
-          track.localPath != null && File(track.localPath!).existsSync();
+      final hasFile = OfflineCachePolicy.isValidAudioFile(track.localPath);
       if (!hasFile) return false;
     }
     if (filter.likedOnly && !track.isLiked) {

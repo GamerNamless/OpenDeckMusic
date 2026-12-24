@@ -68,10 +68,7 @@ class MusicRepository {
 
   /// Duplicates like state into local Isar (for offline & export) and dispatches
   /// `toggleLike` to the originating [MusicSource] plugin.
-  Future<LikeSyncResult> toggleLike(
-    Track track, {
-    required bool liked,
-  }) async {
+  Future<LikeSyncResult> toggleLike(Track track, {required bool liked}) async {
     await _isar.upsertLike(
       source: track.source,
       sourceId: track.sourceId,
@@ -102,16 +99,18 @@ class MusicRepository {
     return _isar.upsertTrack(CachedTrack.fromEntity(track));
   }
 
-  Future<List<Track>> getCachedTracksByBpm(
-    double minBpm,
-    double maxBpm,
-  ) async {
+  Future<List<Track>> getCachedTracksByBpm(double minBpm, double maxBpm) async {
     final records = await _isar.filterByBpm(minBpm, maxBpm);
     final likes = await _isar.getLikes(onlyLiked: true);
     final likedKeys = likes.map((e) => e.likeKey).toSet();
 
     return records
-        .map((rec) => rec.toEntity(isLiked: likedKeys.contains(rec.trackKey)))
+        .map(
+          (rec) => rec.toEntity(
+            isLiked: likedKeys.contains(rec.trackKey),
+            validateLocalPath: true,
+          ),
+        )
         .toList();
   }
 }

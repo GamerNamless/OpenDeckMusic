@@ -20,10 +20,7 @@ sealed class PlaybackSource {
 }
 
 final class DirectStreamSource extends PlaybackSource {
-  const DirectStreamSource(
-    this.url, {
-    this.headers = const <String, String>{},
-  });
+  const DirectStreamSource(this.url, {this.headers = const <String, String>{}});
 
   final Uri url;
   final Map<String, String> headers;
@@ -168,6 +165,8 @@ class Track {
     String? label,
     int? bitrateKbps,
     PlaybackSource? playbackSource,
+    bool clearLocalPath = false,
+    bool clearPlaybackSource = false,
   }) {
     return Track(
       sourceId: sourceId ?? this.sourceId,
@@ -177,7 +176,7 @@ class Track {
       album: album ?? this.album,
       coverUrl: coverUrl ?? this.coverUrl,
       durationMs: durationMs ?? this.durationMs,
-      localPath: localPath ?? this.localPath,
+      localPath: clearLocalPath ? null : (localPath ?? this.localPath),
       bpm: bpm ?? this.bpm,
       isLiked: isLiked ?? this.isLiked,
       tags: tags ?? this.tags,
@@ -185,7 +184,9 @@ class Track {
       explicit: explicit ?? this.explicit,
       label: label ?? this.label,
       bitrateKbps: bitrateKbps ?? this.bitrateKbps,
-      playbackSource: playbackSource ?? this.playbackSource,
+      playbackSource: clearPlaybackSource
+          ? null
+          : (playbackSource ?? this.playbackSource),
     );
   }
 
@@ -219,9 +220,7 @@ class Track {
     bpm: (json['bpm'] as num?)?.toDouble(),
     isLiked: (json['isLiked'] as bool?) ?? false,
     tags: json['tags'] is List
-        ? List<String>.unmodifiable(
-            (json['tags'] as List).whereType<String>(),
-          )
+        ? List<String>.unmodifiable((json['tags'] as List).whereType<String>())
         : const <String>[],
     year: (json['year'] as num?)?.toInt(),
     explicit: (json['explicit'] as bool?) ?? false,

@@ -8,14 +8,9 @@ import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../data/local/isar_models/cached_track.dart';
 import '../../data/local/isar_service.dart';
+import '../audio/offline_cache_policy.dart';
 
-enum DownloadStage {
-  resolving,
-  downloading,
-  analyzingBpm,
-  saving,
-  completed,
-}
+enum DownloadStage { resolving, downloading, analyzingBpm, saving, completed }
 
 class DownloadProgress {
   const DownloadProgress({
@@ -73,6 +68,22 @@ class DownloadTrackUseCase {
     onProgress?.call(const DownloadProgress(stage: DownloadStage.resolving));
 
     await _cacheDirectory.create(recursive: true);
+
+    // Idempotency: never download the same track twice. The real file on disk
+    // is the source of truth, not just a localPath stored in metadata.
+    final existingPath = await _findExistingOfflineFile(track);
+    if (existingPath != null) {
+      final record = await _isar.getTrack(track.source, track.sourceId);
+      final cachedTrack = track.copyWith(
+        localPath: existingPath,
+        bpm: record?.bpm ?? track.bpm,
+        playbackSource: LocalFileSource(existingPath),
+      );
+      await _isar.upsertTrack(CachedTrack.fromEntity(cachedTrack));
+      onProgress?.call(const DownloadProgress(stage: DownloadStage.completed));
+      return cachedTrack;
+    }
+
     final playbackSource = await _resolvePlaybackSource(track);
 
     late final File targetFile;
@@ -132,6 +143,39 @@ class DownloadTrackUseCase {
     return cachedTrack;
   }
 
+  Future<String?> _findExistingOfflineFile(Track track) async {
+    final record = await _isar.getTrack(track.source, track.sourceId);
+    final storedPath = record?.localPath;
+    if (storedPath != null) {
+      if (OfflineCachePolicy.isValidAudioFile(storedPath)) return storedPath;
+      // The metadata said "offline" but the file is gone/corrupt. Self-heal
+      // the record so the UI stops showing the offline tag and download works.
+      record!.localPath = null;
+      await _isar.upsertTrack(record);
+    }
+    if (OfflineCachePolicy.isValidAudioFile(track.localPath)) {
+      return track.localPath;
+    }
+
+    // Crash recovery: a completed file can exist without its Isar record.
+    final prefix = '${_sanitize(track.source)}_${_sanitize(track.sourceId)}.';
+    try {
+      if (await _cacheDirectory.exists()) {
+        await for (final entity in _cacheDirectory.list(followLinks: false)) {
+          if (entity is! File) continue;
+          final name = entity.path.split(Platform.pathSeparator).last;
+          if (name.startsWith(prefix) &&
+              OfflineCachePolicy.isValidFile(entity)) {
+            return entity.path;
+          }
+        }
+      }
+    } catch (_) {
+      // Fall through to a normal download if the cache folder is unreadable.
+    }
+    return null;
+  }
+
   Future<PlaybackSource> _resolvePlaybackSource(Track track) async {
     final existingLocal = track.localPath;
     if (existingLocal != null &&
@@ -179,7 +223,8 @@ class DownloadTrackUseCase {
         uri: uri,
         contentType: response.headers['content-type'],
       );
-      final safeName = '${_sanitize(track.source)}_${_sanitize(track.sourceId)}';
+      final safeName =
+          '${_sanitize(track.source)}_${_sanitize(track.sourceId)}';
       final sep = Platform.pathSeparator;
       final finalPath = '${_cacheDirectory.path}$sep$safeName.$ext';
       tempFile = File('$finalPath.part');
