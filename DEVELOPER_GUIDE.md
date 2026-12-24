@@ -1,6 +1,6 @@
 # 📘 OpenDeck Music — Полное техническое руководство разработчика
 
-> Актуально для версии **1.6.0** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
+> Актуально для версии **1.6.1** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
 
 ---
 
@@ -180,6 +180,7 @@ OpenDeckMusic/
 * **Android HTTP-ретранслятор (`LocalHttpStreamRelay` в [player_audio_service.dart](plugins/player_audio_service/lib/player_audio_service.dart)):**
   * На Android подписанные URL с кастомными заголовками (`X-Yandex-Music-Client`, `Authorization`) или редиректами иногда вызывают в ExoPlayer ошибку `(0) Source error`. Если прямой запуск падает, сервис поднимает локальный loopback-поток `http://127.0.0.1:<port>/stream/<id>.<ext>` поверх `dart:io HttpClient` с пробросом `Range` и заголовков — онлайн-воспроизведение работает без предварительного скачивания.
 * **Android-уведомление и экран блокировки (`OpenDeckAudioHandler`):** `audio_service` публикует обложку, название, исполнителя и активную позицию. В компактном виде — «назад / пауза-плей / вперёд», в развёрнутом добавляются кнопки shuffle и повтора (выкл → очередь → один трек) с отдельными иконками состояния. `MediaAction.seek` плюс `MediaItem.duration` включают системный ползунок перемотки; длительность синхронизируется из `AudioPlayer.durationStream`. Нажатия shuffle/repeat приходят в `PlayerController` через `customAction`, меняют его состояние и сразу зеркалируются обратно в `PlaybackState.repeatMode` / `shuffleMode`.
+* **Windows temp fallback (`runWithMediaTempDirectory`):** `media_kit` при каждом `Player.open()` создаёт UUID-файл списка в `Directory.systemTemp`. На машинах, где `%TEMP%` запрещает создание файлов (`PathAccessException`, errno 5), любой трек падал бы ещё до сетевого запроса. `resolveMediaTempDirectory()` выбирает и проверяет на запись каталог `media-temp` в Application Cache (запасные варианты — Application Support и подпапка в системе), а `IOOverrides.runZoned` перенаправляет `Directory.systemTemp` на него на время создания `mk.Player` и каждого `open()`.
 * **Визуализация ритма:** полностью удалена из UI плеера и цикла `PlayerController` на всех платформах.
 * **Восстановление сессии (`playback_session.dart`):** `PlayerController` сохраняет очередь, `currentIndex`, громкость, скорость, shuffle и repeat в `opendeck_playback_session.json` (атомарная запись через временный файл, до 2000 треков). При запуске очередь восстанавливается без автовоспроизведения; подписанные URL и заголовки потоков не сериализуются и запрашиваются источником заново. `PlayerController` подписывается на изменения `kernelProvider` через `ref.listen`, поэтому переключение плагинов и фильтра рекламы не сбрасывает текущую очередь.
 
@@ -341,6 +342,7 @@ dart test plugins/music_source_youtube/test plugins/music_source_spotify/test
 | На Windows остаётся старая синяя иконка у `.exe` | MSBuild кэширует `Runner.res` и игнорирует дату `.ico` | Удалить `build/windows/**/Runner.res` (делается автоматически в `Rebuild_Release_Folder.ps1`) |
 | Открывается несколько окон `.exe` | Отсутствует или не захвачен mutex | [windows/runner/main.cpp](windows/runner/main.cpp) (`OpenDeckMusic_SingleInstance_Mutex_v1`) |
 | На Android ошибка `(0) Source error` при онлайн-стриминге | ExoPlayer отклоняет прямые подписанные URL / заголовки | [LocalHttpStreamRelay](plugins/player_audio_service/lib/player_audio_service.dart) + `usesCleartextTraffic` в `AndroidManifest.xml` |
+| Windows: `PathAccessException: Cannot create file … Temp\<GUID>`, не играет ни один трек | `media_kit` не может создать временный файл списка в системном `%TEMP%`; это ошибка доступа к файлу, а не токен сервиса | `resolveMediaTempDirectory()` + `runWithMediaTempDirectory()` в [player_audio_service.dart](plugins/player_audio_service/lib/player_audio_service.dart): используется `media-temp` в Application Cache, системный Temp обходится |
 | На Android нет пуш-уведомлений с кнопками плеера | Нет разрешения `POST_NOTIFICATIONS` на Android 13+ | [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml) + [MainActivity.kt](android/app/src/main/kotlin/org/opendeck/opendeck_music/MainActivity.kt) |
 | После возврата назад (`⏮`) следующий трек перескакивает вперёд | Не сохранён стек возврата или повторное событие `completed` | `_forwardHistory` и `_awaitingNewTrackPlayback` в [player_controller.dart](lib/features/player/player_controller.dart) |
 | Ошибка Android Lint `List.removeLast()` при сборке APK | Баг AGP 9.x на JDK 17 в `:webview_flutter_android:lintVitalAnalyzeRelease` | Отключение `lintVital` в [android/build.gradle.kts](android/build.gradle.kts) |

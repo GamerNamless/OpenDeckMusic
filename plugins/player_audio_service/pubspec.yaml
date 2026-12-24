@@ -14,6 +14,7 @@ dependencies:
   audio_service: ^0.18.19
   just_audio: ^0.10.6
   media_kit: ^1.2.6
+  path_provider: ^2.1.7
   opendeck_kernel: ^0.1.0
   opendeck_music_source_api: ^0.1.0
 

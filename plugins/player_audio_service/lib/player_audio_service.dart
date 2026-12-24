@@ -9,10 +9,77 @@ import 'package:just_audio/just_audio.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:opendeck_kernel/kernel.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'player_service.dart';
 
 export 'player_service.dart';
+
+/// Runs a media_kit operation with an app-owned temporary directory.
+///
+/// media_kit writes a playlist/list file into [Directory.systemTemp] inside
+/// [mk.Player.open]. On locked-down Windows installations `%TEMP%` may reject
+/// file creation (`PathAccessException`, errno 5), which used to make every
+/// stream fail. Redirecting the Dart temp view to a writable app folder fixes
+/// both the load file and media_kit's short-lived cleanup file.
+Future<T> runWithMediaTempDirectory<T>(
+  Directory? directory,
+  Future<T> Function() action,
+) {
+  if (directory == null) return action();
+  return IOOverrides.runZoned(action, getSystemTempDirectory: () => directory);
+}
+
+/// Picks a writable media_kit scratch directory, preferring app support data
+/// over the shared Windows `%TEMP%` root.
+Future<Directory?> resolveMediaTempDirectory() async {
+  final candidates = <Directory>[];
+  try {
+    final cache = await getApplicationCacheDirectory();
+    candidates.add(
+      Directory('${cache.path}${Platform.pathSeparator}media-temp'),
+    );
+  } catch (_) {}
+  try {
+    final support = await getApplicationSupportDirectory();
+    candidates.add(
+      Directory('${support.path}${Platform.pathSeparator}media-temp'),
+    );
+  } catch (_) {}
+  try {
+    final executableDir = File(Platform.resolvedExecutable).parent;
+    candidates.add(
+      Directory('${executableDir.path}${Platform.pathSeparator}media-temp'),
+    );
+  } catch (_) {}
+  try {
+    candidates.add(
+      Directory(
+        '${Directory.current.path}${Platform.pathSeparator}.opendeck-media-temp',
+      ),
+    );
+  } catch (_) {}
+  try {
+    candidates.add(
+      Directory(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}opendeck_media_temp',
+      ),
+    );
+  } catch (_) {}
+
+  for (final directory in candidates) {
+    try {
+      await directory.create(recursive: true);
+      final probe = File(
+        '${directory.path}${Platform.pathSeparator}.write-probe-${DateTime.now().microsecondsSinceEpoch}',
+      );
+      await probe.writeAsString('ok', flush: true);
+      await probe.delete();
+      return directory;
+    } catch (_) {}
+  }
+  return null;
+}
 
 /// Direct `libmpv` (`package:media_kit`) [PlayerService] for Windows & Linux.
 ///
@@ -20,24 +87,34 @@ export 'player_service.dart';
 /// and streams, provides instant non-blocking Play/Pause/Seek/Volume, and
 /// preserves real error messages instead of wiping them on idle events.
 class DirectMediaKitPlayerService implements PlayerService {
-  DirectMediaKitPlayerService()
-    : _player = mk.Player(
-        configuration: const mk.PlayerConfiguration(
-          title: 'OpenDeck Music',
-          bufferSize: 32 * 1024 * 1024,
-          protocolWhitelist: <String>[
-            'udp',
-            'rtp',
-            'tcp',
-            'tls',
-            'data',
-            'file',
-            'http',
-            'https',
-            'crypto',
-          ],
-        ),
-      ) {
+  factory DirectMediaKitPlayerService({Directory? mediaTempDirectory}) {
+    mk.Player createPlayer() => mk.Player(
+      configuration: const mk.PlayerConfiguration(
+        title: 'OpenDeck Music',
+        bufferSize: 32 * 1024 * 1024,
+        protocolWhitelist: <String>[
+          'udp',
+          'rtp',
+          'tcp',
+          'tls',
+          'data',
+          'file',
+          'http',
+          'https',
+          'crypto',
+        ],
+      ),
+    );
+    final player = mediaTempDirectory == null
+        ? createPlayer()
+        : IOOverrides.runZoned(
+            createPlayer,
+            getSystemTempDirectory: () => mediaTempDirectory,
+          );
+    return DirectMediaKitPlayerService._(player, mediaTempDirectory);
+  }
+
+  DirectMediaKitPlayerService._(this._player, this._mediaTempDirectory) {
     _subscriptions.add(_player.stream.playing.listen(_onPlayingChanged));
     _subscriptions.add(_player.stream.buffering.listen(_onBufferingChanged));
     _subscriptions.add(_player.stream.position.listen(_onPositionChanged));
@@ -48,6 +125,7 @@ class DirectMediaKitPlayerService implements PlayerService {
   }
 
   final mk.Player _player;
+  final Directory? _mediaTempDirectory;
   final StreamController<PlayerSnapshot> _stateController =
       StreamController<PlayerSnapshot>.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -131,9 +209,15 @@ class DirectMediaKitPlayerService implements PlayerService {
     );
     try {
       await _player.setVolume(_volume * 100.0);
-      await _player.open(
-        mk.Media(uri.toString(), httpHeaders: headers.isEmpty ? null : headers),
-        play: true,
+      await runWithMediaTempDirectory(
+        _mediaTempDirectory,
+        () => _player.open(
+          mk.Media(
+            uri.toString(),
+            httpHeaders: headers.isEmpty ? null : headers,
+          ),
+          play: true,
+        ),
       );
       await _player.play();
     } catch (error) {
@@ -163,7 +247,10 @@ class DirectMediaKitPlayerService implements PlayerService {
     );
     try {
       await _player.setVolume(_volume * 100.0);
-      await _player.open(mk.Media(file.absolute.path), play: true);
+      await runWithMediaTempDirectory(
+        _mediaTempDirectory,
+        () => _player.open(mk.Media(file.absolute.path), play: true),
+      );
       await _player.play();
     } catch (error) {
       _isLoadingMedia = false;
@@ -1041,7 +1128,9 @@ class AudioServicePlayerPlugin implements Plugin {
     if (_serviceOverride != null) {
       service = _serviceOverride;
     } else if (useDirectMediaKit) {
-      service = DirectMediaKitPlayerService();
+      service = DirectMediaKitPlayerService(
+        mediaTempDirectory: await resolveMediaTempDirectory(),
+      );
     } else {
       service = await AudioServicePlayerService.create(
         enableBackgroundService: enableBackground,
