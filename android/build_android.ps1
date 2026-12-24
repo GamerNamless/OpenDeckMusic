@@ -21,7 +21,7 @@ if (-not $env:JAVA_HOME) {
     if ($jdkCandidate) { $env:JAVA_HOME = $jdkCandidate.FullName }
 }
 
-$appVersion = '1.5.6'
+$appVersion = '1.7.0'
 $pubspecPath = Join-Path $repoRoot 'pubspec.yaml'
 if (Test-Path $pubspecPath) {
     $verMatch = Select-String -Path $pubspecPath -Pattern '^\s*version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
