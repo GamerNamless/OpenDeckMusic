@@ -116,11 +116,10 @@ void main() {
         'Offline Track',
       );
 
-      // Compute real Rust FFT bands from the cached WAV file via dsp:visualizer.
+      // Beat visualizer is removed globally; sampleFftFrame returns static zeroed bands.
       final fftFrame = controller.sampleFftFrame();
       expect(fftFrame.length, 32);
-      expect(fftFrame.every((v) => v.isFinite && v >= 0.0 && v <= 1.0), isTrue);
-      expect(fftFrame.reduce(math.max), greaterThan(0.2));
+      expect(fftFrame.every((v) => v == 0.0), isTrue);
 
       // Pause & resume.
       await controller.togglePlayPause();
@@ -239,7 +238,7 @@ void main() {
         'Second Track',
       );
       expect(find.text('112 BPM'), findsOneWidget);
-      expect(find.byKey(const Key('full-player-fft')), findsOneWidget);
+      expect(find.byKey(const Key('full-player-fft')), findsNothing);
 
       // Pause stops the 60 FPS timer cleanly.
       await tester.tap(find.byKey(const Key('full-player-play-pause')));

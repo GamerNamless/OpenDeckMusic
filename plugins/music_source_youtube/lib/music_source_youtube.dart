@@ -133,16 +133,22 @@ class YouTubeMusicSource implements MusicSource {
   Stream<Track> filterRawRecommendations(Stream<Map<String, dynamic>> raw) =>
       _filterAds(raw);
 
-  Stream<Track> _filterAds(Stream<Map<String, dynamic>> raw) async* {
+  Stream<Track> _filterAds(
+    Stream<Map<String, dynamic>> raw, {
+    bool requireAlbum = true,
+  }) async* {
     await for (final item in raw) {
-      final track = _mapAndFilterItem(item);
+      final track = _mapAndFilterItem(item, requireAlbum: requireAlbum);
       if (track != null) {
         yield track;
       }
     }
   }
 
-  Track? _mapAndFilterItem(Map<String, dynamic> raw) {
+  Track? _mapAndFilterItem(
+    Map<String, dynamic> raw, {
+    bool requireAlbum = true,
+  }) {
     final videoId = (raw['videoId'] as String?)?.trim() ?? '';
     final title = (raw['title'] as String?)?.trim() ?? '';
     if (videoId.isEmpty || title.isEmpty) {
@@ -179,7 +185,7 @@ class YouTubeMusicSource implements MusicSource {
         return null;
       }
 
-      if (artist.isEmpty || album == null || album.isEmpty) {
+      if (artist.isEmpty || (requireAlbum && (album == null || album.isEmpty))) {
         return null;
       }
 
@@ -391,7 +397,10 @@ class YouTubeMusicSource implements MusicSource {
 
     while (true) {
       final items = _extractInnerTubeTracks(json);
-      await for (final track in _filterAds(Stream.fromIterable(items))) {
+      await for (final track in _filterAds(
+        Stream.fromIterable(items),
+        requireAlbum: false,
+      )) {
         if (seenIds.add(track.sourceId)) {
           yield track.copyWith(isLiked: true);
         }
@@ -408,28 +417,53 @@ class YouTubeMusicSource implements MusicSource {
   Future<List<Playlist>> getUserPlaylists() async {
     final playlists = <Playlist>[];
     final seenIds = <String>{};
-    final seenTokens = <String>{};
-    var json = await _postInnerTube('/browse', <String, dynamic>{
-      'browseId': 'FEmusic_liked_playlists',
-    });
 
-    while (true) {
-      for (final pl in _extractInnerTubePlaylists(json)) {
-        if (seenIds.add(pl.id)) playlists.add(pl);
+    // Query both Liked Playlists AND Library Landing (where YouTube Music places
+    // user-created playlists on newer InnerTube accounts).
+    for (final browseId in const [
+      'FEmusic_liked_playlists',
+      'FEmusic_library_landing',
+    ]) {
+      try {
+        final seenTokens = <String>{};
+        var json = await _postInnerTube('/browse', <String, dynamic>{
+          'browseId': browseId,
+        });
+
+        while (true) {
+          for (final pl in _extractInnerTubePlaylists(json)) {
+            final normKey = pl.id.replaceFirst(RegExp(r'^VL'), '');
+            if (normKey.isNotEmpty &&
+                normKey != 'SE' &&
+                seenIds.add(normKey)) {
+              playlists.add(pl);
+            }
+          }
+          final continuation = _extractContinuationToken(json);
+          if (continuation == null || !seenTokens.add(continuation)) break;
+          json = await _postInnerTube('/browse', <String, dynamic>{
+            'continuation': continuation,
+          });
+        }
+      } catch (_) {
+        if (browseId == 'FEmusic_liked_playlists' && playlists.isEmpty) {
+          // Continue to FEmusic_library_landing fallback before giving up.
+          continue;
+        }
       }
-      final continuation = _extractContinuationToken(json);
-      if (continuation == null || !seenTokens.add(continuation)) break;
-      json = await _postInnerTube('/browse', <String, dynamic>{
-        'continuation': continuation,
-      });
     }
     return playlists;
   }
 
   @override
   Future<Playlist> getPlaylist(String playlistId) async {
+    final browseId = (playlistId.startsWith('VL') ||
+            playlistId.startsWith('MPREb_') ||
+            playlistId.startsWith('FEmusic_'))
+        ? playlistId
+        : 'VL$playlistId';
     var json = await _postInnerTube('/browse', <String, dynamic>{
-      'browseId': playlistId.startsWith('VL') ? playlistId : 'VL$playlistId',
+      'browseId': browseId,
     });
     final headerTitle =
         (json['title'] as String?) ??
@@ -442,7 +476,10 @@ class YouTubeMusicSource implements MusicSource {
 
     while (true) {
       final rawTracks = _extractInnerTubeTracks(json);
-      final page = await _filterAds(Stream.fromIterable(rawTracks)).toList();
+      final page = await _filterAds(
+        Stream.fromIterable(rawTracks),
+        requireAlbum: false,
+      ).toList();
       for (final t in page) {
         if (seenIds.add(t.sourceId)) allTracks.add(t);
       }
@@ -797,6 +834,51 @@ class YouTubeMusicSource implements MusicSource {
     final playlists = <Playlist>[];
     final seenIds = <String>{};
 
+    bool isPlaylistBrowseId(String? bid) {
+      if (bid == null || bid.isEmpty) return false;
+      return bid.startsWith('VL') ||
+          bid.startsWith('PL') ||
+          bid.startsWith('RDCLAK') ||
+          bid.startsWith('OLAK') ||
+          bid.startsWith('MPREb_') ||
+          bid == 'LM';
+    }
+
+    String? findPlaylistId(Map<String, dynamic> m) {
+      final direct =
+          m['navigationEndpoint']?['browseEndpoint']?['browseId'] as String?;
+      if (isPlaylistBrowseId(direct)) return direct;
+      final wp = _findWatchPlaylistId(m);
+      if (wp != null && wp.isNotEmpty) {
+        return wp.startsWith('VL') ? wp : 'VL$wp';
+      }
+      return null;
+    }
+
+    void addIfValid(String? pid, String title, String? cover, String? desc) {
+      if (pid == null || pid.isEmpty || title.isEmpty) return;
+      final lower = title.toLowerCase();
+      if (lower == 'новый плейлист' || lower == 'new playlist') return;
+      final norm = pid.replaceFirst(RegExp(r'^VL'), '');
+      if (norm == 'SE' || !seenIds.add(norm)) return;
+      playlists.add(
+        Playlist(
+          id: pid,
+          source: id,
+          name: title,
+          description: desc?.isNotEmpty == true ? desc : null,
+          coverUrl: cover,
+        ),
+      );
+    }
+
+    String? pickThumb(dynamic thumbs) {
+      if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
+        return (thumbs.last as Map)['url'] as String?;
+      }
+      return null;
+    }
+
     void walk(dynamic node) {
       if (node is List) {
         for (final item in node) {
@@ -808,25 +890,39 @@ class YouTubeMusicSource implements MusicSource {
 
       final twoRow = node['musicTwoRowItemRenderer'];
       if (twoRow is Map<String, dynamic>) {
-        final browseId =
-            twoRow['navigationEndpoint']?['browseEndpoint']?['browseId']
-                as String?;
+        final pid = findPlaylistId(twoRow);
         final title = _joinRuns(twoRow['title']?['runs']);
-        if (browseId != null &&
-            (browseId.startsWith('VL') || browseId.startsWith('MPREb_')) &&
-            title.isNotEmpty &&
-            seenIds.add(browseId)) {
-          final thumbs =
-              twoRow['thumbnailRenderer']?['musicThumbnailRenderer']
-                  ?['thumbnail']?['thumbnails'];
-          String? cover;
-          if (thumbs is List && thumbs.isNotEmpty && thumbs.last is Map) {
-            cover = (thumbs.last as Map)['url'] as String?;
-          }
-          playlists.add(
-            Playlist(id: browseId, source: id, name: title, coverUrl: cover),
+        final subtitle = _joinRuns(twoRow['subtitle']?['runs']);
+        final cover = pickThumb(
+          twoRow['thumbnailRenderer']?['musicThumbnailRenderer']?['thumbnail']
+              ?['thumbnails'],
+        );
+        addIfValid(pid, title, cover, subtitle);
+        return;
+      }
+
+      final resp = node['musicResponsiveListItemRenderer'];
+      if (resp is Map<String, dynamic>) {
+        final pid = findPlaylistId(resp);
+        if (pid != null) {
+          final flexCols = resp['flexColumns'] as List? ?? const [];
+          final title = _extractFlexColumnText(flexCols, 0) ?? '';
+          final subtitle = _extractFlexColumnText(flexCols, 1);
+          final cover = pickThumb(
+            resp['thumbnail']?['musicThumbnailRenderer']?['thumbnail']
+                ?['thumbnails'],
           );
+          addIfValid(pid, title, cover, subtitle);
+          return;
         }
+      }
+
+      final gridPl = node['gridPlaylistRenderer'];
+      if (gridPl is Map<String, dynamic>) {
+        final pid = gridPl['playlistId'] as String?;
+        final title = _joinRuns(gridPl['title']?['runs']);
+        final cover = pickThumb(gridPl['thumbnail']?['thumbnails']);
+        addIfValid(pid, title, cover, null);
         return;
       }
 
@@ -837,6 +933,26 @@ class YouTubeMusicSource implements MusicSource {
 
     walk(root);
     return playlists;
+  }
+
+  static String? _findWatchPlaylistId(dynamic node) {
+    if (node is Map) {
+      final wpe = node['watchPlaylistEndpoint'];
+      if (wpe is Map && wpe['playlistId'] is String) {
+        final pid = (wpe['playlistId'] as String).trim();
+        if (pid.isNotEmpty) return pid;
+      }
+      for (final v in node.values) {
+        final found = _findWatchPlaylistId(v);
+        if (found != null) return found;
+      }
+    } else if (node is List) {
+      for (final item in node) {
+        final found = _findWatchPlaylistId(item);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   static Map<String, dynamic>? _findWatchEndpoint(Map<String, dynamic> node) {

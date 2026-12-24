@@ -65,6 +65,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     }).toList();
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Коллекция'),
         actions: [
@@ -436,6 +437,7 @@ class _PlaylistDetailView extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         leading: IconButton(
           tooltip: 'Назад к коллекции',

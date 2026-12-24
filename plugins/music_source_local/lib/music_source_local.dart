@@ -86,7 +86,12 @@ class LocalFilesMusicSource implements MusicSource {
   @override
   Future<Playlist> getPlaylist(String playlistId) async {
     final tracks = await _scanDirectory(Directory(playlistId)).toList();
-    return Playlist(id: playlistId, source: id, name: playlistId, tracks: tracks);
+    return Playlist(
+      id: playlistId,
+      source: id,
+      name: playlistId,
+      tracks: tracks,
+    );
   }
 
   @override
@@ -255,7 +260,13 @@ class LocalFilesMusicSource implements MusicSource {
     145: 'Post-Rock',
   };
 
-  static ({String title, String artist, String? album, int? year, String? genre})?
+  static ({
+    String title,
+    String artist,
+    String? album,
+    int? year,
+    String? genre,
+  })?
   _tryReadId3v1(File file) {
     try {
       final len = file.lengthSync();
@@ -326,6 +337,16 @@ class LocalFilesMusicSourcePlugin implements Plugin {
   }
 
   static List<String> _defaultMusicDirectories() {
+    if (Platform.isAndroid) {
+      // Scoped storage exposes shared media through these standard folders
+      // once READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE is granted. Do not check
+      // existence here: the permission dialog may be answered after the
+      // plugin mounts, and the scan itself already tolerates missing folders.
+      final root =
+          Platform.environment['EXTERNAL_STORAGE'] ?? '/storage/emulated/0';
+      return <String>['$root/Music', '$root/Audio', '$root/Download'];
+    }
+
     final candidates = <String>[];
     final userProfile = Platform.environment['USERPROFILE'];
     final home = Platform.environment['HOME'];

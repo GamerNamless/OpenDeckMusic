@@ -28,9 +28,12 @@ class SpotifyMusicSource implements MusicSource {
   static const placeholderClientId = 'opendeck-music-pkce-client';
   static const defaultCallbackUri = 'http://127.0.0.1:43821/callback';
   static const clientIdVaultKey = 'spotify_client_id';
+  static const publicLinksToken = '__opendeck_spotify_public_links__';
 
   bool get hasCustomClientId =>
       clientId.trim().isNotEmpty && clientId.trim() != placeholderClientId;
+
+  final Map<String, Playlist> _publicPlaylistCache = <String, Playlist>{};
 
   final http.Client _http;
   final TokenVault _vault;
@@ -93,6 +96,46 @@ class SpotifyMusicSource implements MusicSource {
       ),
     );
     if (result == null) return;
+
+    if (result.cookies != null && result.cookies!.trim().isNotEmpty) {
+      final raw = result.cookies!.trim();
+      // Mode A: Public Spotify playlist/album URLs (NO Premium, NO login!)
+      if (raw.startsWith('public_links:')) {
+        final urls = raw.substring('public_links:'.length).trim();
+        final refs = _parsePublicSpotifyRefs(urls);
+        if (refs.isEmpty) {
+          throw StateError(
+            'Не найдено ссылок на плейлисты/альбомы Spotify. '
+            'Вставьте ссылку вида https://open.spotify.com/playlist/...',
+          );
+        }
+        _publicPlaylistCache.clear();
+        await _vault.saveSession(
+          id,
+          AuthSession(accessToken: publicLinksToken, cookies: urls),
+        );
+        return;
+      }
+
+      // Mode B: Free Spotify account via `sp_dc` browser cookie (NO Premium, NO Dev App!)
+      final spDc = _extractSpDcCookie(raw);
+      if (spDc == null || spDc.isEmpty) {
+        throw StateError(
+          'Не найдено значение sp_dc. Откройте open.spotify.com → F12 → Application → '
+          'Cookies → скопируйте значение sp_dc и вставьте его сюда.',
+        );
+      }
+      final exchanged = await _exchangeSpDcForToken(spDc);
+      await _vault.saveSession(
+        id,
+        AuthSession(
+          accessToken: exchanged.accessToken,
+          expiresAt: exchanged.expiresAt,
+          cookies: 'sp_dc=$spDc',
+        ),
+      );
+      return;
+    }
 
     if (result.manualToken != null && result.manualToken!.isNotEmpty) {
       final cleanToken = result.manualToken!.trim().replaceFirst(
@@ -186,9 +229,30 @@ class SpotifyMusicSource implements MusicSource {
     );
   }
 
-  /// Refreshes an expired PKCE session using `refresh_token` without `client_secret`.
+  /// Refreshes an expired session using either `sp_dc` cookie (Free Web Player)
+  /// or PKCE `refresh_token` without `client_secret`.
   Future<bool> refreshAccessToken() async {
     final current = await _vault.readSession(id);
+    if (current?.cookies != null && current!.cookies!.contains('sp_dc=')) {
+      final spDc = _extractSpDcCookie(current.cookies!);
+      if (spDc != null && spDc.isNotEmpty) {
+        try {
+          final exchanged = await _exchangeSpDcForToken(spDc);
+          await _vault.saveSession(
+            id,
+            AuthSession(
+              accessToken: exchanged.accessToken,
+              expiresAt: exchanged.expiresAt,
+              cookies: 'sp_dc=$spDc',
+            ),
+          );
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+    }
+
     final refreshToken = current?.refreshToken;
     if (refreshToken == null || refreshToken.isEmpty) {
       return false;
@@ -237,8 +301,18 @@ class SpotifyMusicSource implements MusicSource {
   Future<void> logout() => _vault.deleteSession(id);
 
   @override
-  Stream<Track> getRecommendations() {
-    return _filterAds(_fetchRawRecommendations());
+  Stream<Track> getRecommendations() async* {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      final pls = await _loadPublicPlaylists(session?.cookies ?? '');
+      for (final pl in pls) {
+        for (final t in pl.tracks) {
+          yield t;
+        }
+      }
+      return;
+    }
+    yield* _filterAds(_fetchRawRecommendations());
   }
 
   /// Exposes [_filterAds] for direct unit tests against Spotify Web API JSON.
@@ -428,6 +502,10 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Stream<Track> getLiked() async* {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      return;
+    }
     Uri? nextUri = Uri.parse('$baseUrl/me/tracks?limit=50&market=from_token');
     final visited = <String>{};
 
@@ -449,6 +527,10 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Future<List<Playlist>> getUserPlaylists() async {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      return _loadPublicPlaylists(session?.cookies ?? '');
+    }
     final playlists = <Playlist>[];
     Uri? nextUri = Uri.parse('$baseUrl/me/playlists?limit=50');
     final visited = <String>{};
@@ -487,6 +569,20 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Future<Playlist> getPlaylist(String playlistId) async {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      final cached = _publicPlaylistCache[playlistId];
+      if (cached != null) return cached;
+      final loaded = await _fetchPublicEmbedPlaylist(
+        type: playlistId.startsWith('album:') ? 'album' : 'playlist',
+        entityId: playlistId.replaceFirst(RegExp(r'^(album|playlist):'), ''),
+      );
+      if (loaded != null) {
+        _publicPlaylistCache[loaded.id] = loaded;
+        return loaded;
+      }
+      throw StateError('Публичный плейлист Spotify "$playlistId" недоступен.');
+    }
     final json = await _getJson('/playlists/$playlistId?market=from_token');
     final tracksObj = json['tracks'] as Map<String, dynamic>?;
     final firstItems = tracksObj?['items'] as List? ?? const [];
@@ -522,6 +618,18 @@ class SpotifyMusicSource implements MusicSource {
   @override
   Future<List<Track>> search(String query) async {
     if (query.trim().isEmpty) return const <Track>[];
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      final q = query.trim().toLowerCase();
+      final pls = await _loadPublicPlaylists(session?.cookies ?? '');
+      return [
+        for (final pl in pls)
+          for (final t in pl.tracks)
+            if (t.title.toLowerCase().contains(q) ||
+                t.artist.toLowerCase().contains(q))
+              t,
+      ];
+    }
     final encoded = Uri.encodeQueryComponent(query.trim());
     final all = <Track>[];
     final seen = <String>{};
@@ -578,11 +686,192 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Future<PlaybackSource> resolvePlayback(String trackId) async {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      for (final pl in _publicPlaylistCache.values) {
+        for (final t in pl.tracks) {
+          if (t.sourceId == trackId && t.playbackSource != null) {
+            return t.playbackSource!;
+          }
+        }
+      }
+      return ExternalConnectSource('spotify:track:$trackId');
+    }
     try {
       final track = await getTrack(trackId);
       return track.playbackSource ?? ExternalConnectSource('spotify:track:$trackId');
     } catch (_) {
       return ExternalConnectSource('spotify:track:$trackId');
+    }
+  }
+
+  static String? _extractSpDcCookie(String raw) {
+    final trimmed = raw.trim().replaceFirst(
+      RegExp(r'^cookie\s*:\s*', caseSensitive: false),
+      '',
+    );
+    final m = RegExp(r'(?:^|;\s*)sp_dc=([^;\s]+)').firstMatch(trimmed);
+    if (m != null) return m.group(1)?.trim();
+    if (!trimmed.contains('=') && !trimmed.contains(' ') && trimmed.length > 20) {
+      return trimmed;
+    }
+    return null;
+  }
+
+  Future<({String accessToken, DateTime? expiresAt})> _exchangeSpDcForToken(
+    String spDc,
+  ) async {
+    final uri = Uri.parse(
+      'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
+    );
+    final res = await _http.get(
+      uri,
+      headers: <String, String>{
+        'Cookie': 'sp_dc=$spDc',
+        'Accept': 'application/json',
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+            '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+      },
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw StateError(
+        'Spotify отклонил sp_dc cookie (HTTP ${res.statusCode}). '
+        'Попробуйте режим «Публичные ссылки» — он работает вообще без входа и Premium!',
+      );
+    }
+    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final token = (json['accessToken'] as String?)?.trim() ?? '';
+    if (token.isEmpty || json['isAnonymous'] == true) {
+      throw StateError(
+        'Cookie sp_dc устарел или принадлежит анонимной сессии. '
+        'Войдите в open.spotify.com и скопируйте свежий sp_dc, либо используйте режим «Публичные ссылки».',
+      );
+    }
+    final expMs = (json['accessTokenExpirationTimestampMs'] as num?)?.toInt();
+    return (
+      accessToken: token,
+      expiresAt: expMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(expMs, isUtc: true)
+          : null,
+    );
+  }
+
+  static List<({String type, String id})> _parsePublicSpotifyRefs(String raw) {
+    final out = <({String type, String id})>[];
+    final seen = <String>{};
+    final re = RegExp(
+      r'(?:open\.spotify\.com/(?:intl-[a-z]+/)?|spotify:)(playlist|album)[/:]([A-Za-z0-9]{10,32})',
+      caseSensitive: false,
+    );
+    for (final m in re.allMatches(raw)) {
+      final type = m.group(1)!.toLowerCase();
+      final eid = m.group(2)!;
+      final key = '$type:$eid';
+      if (seen.add(key)) out.add((type: type, id: eid));
+    }
+    return out;
+  }
+
+  Future<List<Playlist>> _loadPublicPlaylists(String rawUrls) async {
+    final refs = _parsePublicSpotifyRefs(rawUrls);
+    final result = <Playlist>[];
+    for (final r in refs) {
+      final key = '${r.type}:${r.id}';
+      final cached = _publicPlaylistCache[key];
+      if (cached != null) {
+        result.add(cached);
+        continue;
+      }
+      final fetched = await _fetchPublicEmbedPlaylist(
+        type: r.type,
+        entityId: r.id,
+      );
+      if (fetched != null) {
+        _publicPlaylistCache[key] = fetched;
+        result.add(fetched);
+      }
+    }
+    return result;
+  }
+
+  Future<Playlist?> _fetchPublicEmbedPlaylist({
+    required String type,
+    required String entityId,
+  }) async {
+    try {
+      final uri = Uri.parse('https://open.spotify.com/embed/$type/$entityId');
+      final res = await _http.get(
+        uri,
+        headers: const <String, String>{
+          'Accept': 'text/html,application/xhtml+xml',
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+              '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+        },
+      );
+      if (res.statusCode < 200 || res.statusCode >= 300) return null;
+      final html = utf8.decode(res.bodyBytes);
+      final match = RegExp(
+        r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+        dotAll: true,
+      ).firstMatch(html);
+      if (match == null) return null;
+
+      final root = jsonDecode(match.group(1)!) as Map<String, dynamic>;
+      final entity =
+          root['props']?['pageProps']?['state']?['data']?['entity']
+              as Map<String, dynamic>?;
+      if (entity == null) return null;
+
+      final name = (entity['name'] as String?)?.trim() ?? 'Spotify $entityId';
+      String? cover;
+      final visualSources = entity['visualIdentity']?['image'] as List? ??
+          entity['coverArt']?['sources'] as List? ??
+          const [];
+      if (visualSources.isNotEmpty && visualSources.first is Map) {
+        cover = (visualSources.first as Map)['url'] as String?;
+      }
+
+      final trackList = entity['trackList'] as List? ?? const [];
+      final tracks = <Track>[];
+      for (final item in trackList.whereType<Map<String, dynamic>>()) {
+        final uriStr = (item['uri'] as String?) ?? '';
+        final tid = uriStr.contains(':')
+            ? uriStr.split(':').last
+            : ((item['uid'] as String?) ?? '');
+        final title = (item['title'] as String?)?.trim() ?? '';
+        final artist = (item['subtitle'] as String?)?.trim() ?? 'Spotify Artist';
+        if (tid.isEmpty || title.isEmpty) continue;
+        final previewUrl = item['audioPreview']?['url'] as String?;
+        final durationMs = (item['duration'] as num?)?.toInt();
+        tracks.add(
+          Track(
+            sourceId: tid,
+            source: id,
+            title: title,
+            artist: artist,
+            album: type == 'album' ? name : null,
+            coverUrl: cover,
+            durationMs: durationMs,
+            explicit: item['isExplicit'] == true,
+            playbackSource: previewUrl != null && previewUrl.isNotEmpty
+                ? PreviewStreamSource(Uri.parse(previewUrl))
+                : ExternalConnectSource('spotify:track:$tid'),
+          ),
+        );
+      }
+
+      return Playlist(
+        id: '$type:$entityId',
+        source: id,
+        name: name,
+        description: '${tracks.length} треков • Без Premium',
+        coverUrl: cover,
+        tracks: tracks,
+      );
+    } catch (_) {
+      return null;
     }
   }
 

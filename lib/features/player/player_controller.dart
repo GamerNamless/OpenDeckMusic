@@ -4,7 +4,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:opendeck_dsp_engine/audio_engine.dart';
 import 'package:opendeck_kernel/kernel.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_integration_streamer_overlay/integration_streamer_overlay.dart';
@@ -13,10 +12,12 @@ import 'package:opendeck_plugin_player_audio_service/player_audio_service.dart';
 import '../../core/di/database_provider.dart';
 import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
+import '../../core/system/background_mode.dart';
 import '../../data/repositories/queue_repository.dart';
 import '../../domain/usecases/download_track.dart';
+import 'playback_session.dart';
 
-enum PlaybackRepeatMode { off, all, one }
+export 'playback_session.dart' show PlaybackRepeatMode;
 
 @immutable
 class PlayerUiState {
@@ -56,10 +57,9 @@ class PlayerUiState {
   final bool isDownloadingCurrent;
   final String? errorMessage;
 
-  Track? get currentTrack =>
-      currentIndex >= 0 && currentIndex < queue.length
-          ? queue[currentIndex]
-          : null;
+  Track? get currentTrack => currentIndex >= 0 && currentIndex < queue.length
+      ? queue[currentIndex]
+      : null;
 
   bool get isPlaying => status == PlaybackStatus.playing;
   bool get isBuffering =>
@@ -72,7 +72,9 @@ class PlayerUiState {
           (isShuffleEnabled && queue.length > 1));
   bool get canSkipPrevious =>
       queue.isNotEmpty &&
-      (currentIndex > 0 || repeatMode == PlaybackRepeatMode.all || position > const Duration(seconds: 3));
+      (currentIndex > 0 ||
+          repeatMode == PlaybackRepeatMode.all ||
+          position > const Duration(seconds: 3));
 
   double get progress {
     if (duration.inMilliseconds <= 0) return 0.0;
@@ -127,91 +129,239 @@ class PlayerUiState {
 /// from `dsp:visualizer` (`VisualizerDspService`).
 class PlayerController extends Notifier<PlayerUiState> {
   static const int _fftBands = 32;
-  static const int _fftFrameSamples = 1024;
 
   StreamSubscription<PlayerSnapshot>? _playerSub;
   PlayerService? _boundPlayer;
-  Timer? _fftTimer;
   Timer? _sleepTimer;
   int _playRequestId = 0;
+  int _handledCompletedRequestId = -1;
+  bool _awaitingNewTrackPlayback = false;
+  final List<int> _backHistory = <int>[];
+  final List<int> _forwardHistory = <int>[];
   DateTime? _lastOverlayPushAt;
   String? _lastOverlayTrackKey;
   bool? _lastOverlayPlaying;
   double _lastNonZeroVolume = 1.0;
-  double _phaseSeconds = 0.0;
   final math.Random _rng = math.Random();
-  List<double> _smoothedBands = List<double>.filled(_fftBands, 0.0);
-  final Float32List _excitationBuffer = Float32List(_fftFrameSamples);
+  final List<double> _smoothedBands = List<double>.filled(_fftBands, 0.0);
+  PlaybackSessionStore? _sessionStore;
+  bool _sessionRestoreStarted = false;
+  bool _sessionPersistenceEnabled = false;
+  bool _applyingRestoredSession = false;
 
   @override
   PlayerUiState build() {
     ref.onDispose(_cleanup);
+    _sessionStore = ref.read(playbackSessionStoreProvider);
+    listenSelf(_handleSessionStateChanged);
 
-    final kernelAsync = ref.watch(kernelProvider);
-    final ctx = kernelAsync.value?.context;
-    if (ctx != null) {
-      _bindPlayerFromContext(ctx);
-    }
+    // Listen to the kernel instead of watching it. Hot-reloading a plugin or
+    // toggling an ad filter updates kernelProvider, and that must not rebuild
+    // this notifier with an empty queue while music is playing.
+    final ctx = ref.read(kernelProvider).value?.context;
+    if (ctx != null) _handleKernelReady(ctx, duringBuild: true);
+    ref.listen(kernelProvider, (_, next) {
+      final nextCtx = next.value?.context;
+      if (nextCtx != null) _handleKernelReady(nextCtx);
+    });
+
+    ref.read(backgroundModeProvider.notifier).bindTrayActionHandler((action) {
+      if (action == 'togglePlayPause') {
+        unawaited(togglePlayPause());
+      } else if (action == 'skipNext') {
+        unawaited(skipNext());
+      } else if (action == 'skipPrevious') {
+        unawaited(skipPrevious());
+      }
+    });
 
     return PlayerUiState(
       spectrum: List<double>.unmodifiable(List<double>.filled(_fftBands, 0.0)),
     );
   }
 
+  void _handleKernelReady(AppContext ctx, {bool duringBuild = false}) {
+    _bindPlayerFromContext(ctx);
+    // `state` is not readable until build() returns. Fresh handlers start with
+    // shuffle/repeat off anyway, and a restored session syncs right below.
+    if (!duringBuild) _syncMediaControlModes();
+    unawaited(_restoreSession());
+  }
+
   void _bindPlayerFromContext(AppContext ctx) {
     final player = ctx.tryGet<PlayerService>(PlayerService.serviceName);
-    if (player == null || identical(player, _boundPlayer)) return;
+    if (player == null) {
+      if (_boundPlayer != null) {
+        unawaited(_playerSub?.cancel());
+        _playerSub = null;
+        _boundPlayer = null;
+      }
+      return;
+    }
+    if (identical(player, _boundPlayer)) return;
 
     _playerSub?.cancel();
     _boundPlayer = player;
     player.setSkipCallbacks(
       onSkipNext: skipNext,
       onSkipPrevious: skipPrevious,
+      onToggleShuffle: () async => toggleShuffle(),
+      onCycleRepeat: () async => cycleRepeatMode(),
     );
 
     _playerSub = player.onStateChanged.listen(_handlePlayerSnapshot);
   }
 
+  void _syncMediaControlModes() {
+    _boundPlayer?.syncMediaControlModes(
+      shuffleEnabled: state.isShuffleEnabled,
+      repeatMode: switch (state.repeatMode) {
+        PlaybackRepeatMode.off => MediaControlRepeatMode.off,
+        PlaybackRepeatMode.all => MediaControlRepeatMode.all,
+        PlaybackRepeatMode.one => MediaControlRepeatMode.one,
+      },
+    );
+  }
+
+  void _handleSessionStateChanged(PlayerUiState? previous, PlayerUiState next) {
+    if (previous == null ||
+        !_sessionPersistenceEnabled ||
+        _applyingRestoredSession ||
+        next.queue.isEmpty) {
+      return;
+    }
+    final changed =
+        !identical(previous.queue, next.queue) ||
+        previous.currentIndex != next.currentIndex ||
+        previous.volume != next.volume ||
+        previous.isMuted != next.isMuted ||
+        previous.speed != next.speed ||
+        previous.isShuffleEnabled != next.isShuffleEnabled ||
+        previous.repeatMode != next.repeatMode;
+    if (changed) _persistSession(next);
+  }
+
+  void _persistSession(PlayerUiState snapshot) {
+    final store = _sessionStore;
+    if (store == null || snapshot.queue.isEmpty) return;
+    final session = PlaybackSession(
+      queue: List<Track>.unmodifiable(snapshot.queue),
+      currentIndex: snapshot.currentIndex < 0 ? 0 : snapshot.currentIndex,
+      volume: snapshot.volume,
+      isMuted: snapshot.isMuted,
+      speed: snapshot.speed,
+      isShuffleEnabled: snapshot.isShuffleEnabled,
+      repeatMode: snapshot.repeatMode,
+    );
+    unawaited(
+      store.save(session).catchError((Object error, StackTrace _) {
+        AppLogHub.instance.warning(
+          'Player',
+          'Не удалось сохранить очередь плеера на диск',
+          error: error,
+        );
+      }),
+    );
+  }
+
+  Future<void> _restoreSession() async {
+    if (_sessionRestoreStarted) return;
+    _sessionRestoreStarted = true;
+    final store = _sessionStore;
+    if (store == null) {
+      _sessionPersistenceEnabled = true;
+      return;
+    }
+
+    var restored = false;
+    try {
+      final saved = await store.load();
+      // Do not overwrite a queue the user has already started building while
+      // the small session file was being read.
+      if (saved != null && saved.queue.isNotEmpty && state.queue.isEmpty) {
+        _applyingRestoredSession = true;
+        restored = true;
+        final track = saved.queue[saved.currentIndex];
+        state = state.copyWith(
+          queue: saved.queue,
+          currentIndex: saved.currentIndex,
+          volume: saved.volume,
+          isMuted: saved.isMuted,
+          speed: saved.speed,
+          isShuffleEnabled: saved.isShuffleEnabled,
+          repeatMode: saved.repeatMode,
+          position: Duration.zero,
+          duration: Duration(milliseconds: track.durationMs ?? 0),
+          clearError: true,
+        );
+        _syncMediaControlModes();
+        AppLogHub.instance.info(
+          'Player',
+          'Восстановлена прошлая очередь: ${saved.queue.length} трек(ов).',
+        );
+      }
+    } catch (error) {
+      AppLogHub.instance.warning(
+        'Player',
+        'Не удалось восстановить прошлую очередь',
+        error: error,
+      );
+    } finally {
+      _applyingRestoredSession = false;
+      _sessionPersistenceEnabled = true;
+      if (!restored && state.queue.isNotEmpty) _persistSession(state);
+    }
+  }
+
   void _handlePlayerSnapshot(PlayerSnapshot snapshot) {
     final previousStatus = state.status;
+    final previousError = state.errorMessage;
     final resolvedDuration = snapshot.duration > Duration.zero
         ? snapshot.duration
         : state.duration;
+
+    // Clear the transition guard once the new track has actually started loading/playing
+    if (_awaitingNewTrackPlayback &&
+        (snapshot.status == PlaybackStatus.playing ||
+            snapshot.status == PlaybackStatus.loading ||
+            snapshot.status == PlaybackStatus.buffering)) {
+      _awaitingNewTrackPlayback = false;
+    }
 
     state = state.copyWith(
       status: snapshot.status,
       position: snapshot.position,
       duration: resolvedDuration,
       errorMessage: snapshot.errorMessage,
-      clearError: snapshot.errorMessage == null &&
+      clearError:
+          snapshot.errorMessage == null &&
           snapshot.status != PlaybackStatus.error,
     );
 
     _pushToStreamerOverlay();
 
     if (snapshot.errorMessage != null &&
-        snapshot.errorMessage != state.errorMessage) {
+        snapshot.errorMessage != previousError) {
       ref.read(appLogHubProvider).error('Player', snapshot.errorMessage!);
     }
 
-    if (snapshot.isPlaying) {
-      _startFftLoop();
-    } else {
-      _stopFftLoop(clearBars: snapshot.status == PlaybackStatus.idle);
-    }
-
     if (snapshot.status == PlaybackStatus.completed &&
-        previousStatus != PlaybackStatus.completed) {
+        previousStatus != PlaybackStatus.completed &&
+        !_awaitingNewTrackPlayback &&
+        _handledCompletedRequestId != _playRequestId) {
+      _handledCompletedRequestId = _playRequestId;
       if (state.sleepAfterCurrentTrack) {
         state = state.copyWith(sleepAfterCurrentTrack: false);
         unawaited(_boundPlayer?.pause());
-        ref.read(appLogHubProvider).info(
-          'Player',
-          'Таймер сна: воспроизведение остановлено после окончания трека.',
-        );
+        ref
+            .read(appLogHubProvider)
+            .info(
+              'Player',
+              'Таймер сна: воспроизведение остановлено после окончания трека.',
+            );
       } else if (state.repeatMode == PlaybackRepeatMode.one && state.hasTrack) {
-        unawaited(playAt(state.currentIndex));
-      } else if (state.canSkipNext) {
+        unawaited(playAt(state.currentIndex, recordHistory: false));
+      } else if (_forwardHistory.isNotEmpty || state.canSkipNext) {
         unawaited(skipNext());
       }
     }
@@ -228,13 +378,33 @@ class PlayerController extends Notifier<PlayerUiState> {
     final now = DateTime.now();
     final trackChanged = track?.key != _lastOverlayTrackKey;
     final playChanged = state.isPlaying != _lastOverlayPlaying;
-    final elapsedOk = _lastOverlayPushAt == null ||
+    final elapsedOk =
+        _lastOverlayPushAt == null ||
         now.difference(_lastOverlayPushAt!).inMilliseconds >= 900;
 
     if (!force && !trackChanged && !playChanged && !elapsedOk) return;
     _lastOverlayTrackKey = track?.key;
     _lastOverlayPlaying = state.isPlaying;
     _lastOverlayPushAt = now;
+
+    if (trackChanged) {
+      final tip = track != null
+          ? 'OpenDeck Music — ${track.artist} - ${track.title}'
+          : 'OpenDeck Music';
+      unawaited(
+        ref.read(backgroundModeProvider.notifier).updateTrayTooltip(tip),
+      );
+    }
+    unawaited(
+      ref
+          .read(backgroundModeProvider.notifier)
+          .updateTrayMiniPlayer(
+            title: track?.title ?? 'OpenDeck Music',
+            artist: track?.artist ?? 'Плеер не активен',
+            isPlaying: state.isPlaying,
+            progress: state.progress,
+          ),
+    );
 
     overlay.updatePlayback(
       track: track,
@@ -265,12 +435,14 @@ class PlayerController extends Notifier<PlayerUiState> {
           .infiniteMix(
             maxTracks: count,
             onSourceError: (sourceId, error, stack) {
-              ref.read(appLogHubProvider).error(
-                'Source:$sourceId',
-                'Ошибка загрузки рекомендаций',
-                error: error,
-                stackTrace: stack,
-              );
+              ref
+                  .read(appLogHubProvider)
+                  .error(
+                    'Source:$sourceId',
+                    'Ошибка загрузки рекомендаций',
+                    error: error,
+                    stackTrace: stack,
+                  );
               sourceErrors.add('$sourceId: $error');
             },
           )
@@ -279,17 +451,25 @@ class PlayerController extends Notifier<PlayerUiState> {
         final detail = sourceErrors.isNotEmpty
             ? 'Источники вернули ошибку: ${sourceErrors.join(' | ')}'
             : 'Нет подключённых источников с рекомендациями. Подключите сервис в настройках.';
-        state = state.copyWith(
-          isLoadingQueue: false,
-          errorMessage: detail,
-        );
+        state = state.copyWith(isLoadingQueue: false, errorMessage: detail);
         return;
       }
 
+      // The queue is replaced, so indexes from the old queue are meaningless.
+      // Clear navigation history and keep a valid index (prefer the track that
+      // is already selected if it exists in the freshly loaded mix).
+      final currentKey = state.currentTrack?.key;
+      final preservedIndex = currentKey == null
+          ? -1
+          : tracks.indexWhere((track) => track.key == currentKey);
+      final nextIndex = autoPlay
+          ? 0
+          : (preservedIndex >= 0 ? preservedIndex : 0);
+      _backHistory.clear();
+      _forwardHistory.clear();
       state = state.copyWith(
         queue: List<Track>.unmodifiable(tracks),
-        currentIndex:
-            autoPlay ? 0 : (state.currentIndex < 0 ? 0 : state.currentIndex),
+        currentIndex: nextIndex.clamp(0, tracks.length - 1),
         isLoadingQueue: false,
         clearError: true,
       );
@@ -297,12 +477,14 @@ class PlayerController extends Notifier<PlayerUiState> {
         await playAt(0);
       }
     } catch (error, stack) {
-      ref.read(appLogHubProvider).error(
-        'Queue',
-        'Ошибка загрузки потока',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Queue',
+            'Ошибка загрузки потока',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(
         isLoadingQueue: false,
         errorMessage: 'Ошибка загрузки потока: $error',
@@ -313,18 +495,71 @@ class PlayerController extends Notifier<PlayerUiState> {
   /// Replaces the queue with [tracks] and starts playback at [startIndex].
   Future<void> setQueueAndPlay(List<Track> tracks, {int startIndex = 0}) async {
     if (tracks.isEmpty) return;
+    _backHistory.clear();
+    _forwardHistory.clear();
     final clampedIndex = startIndex.clamp(0, tracks.length - 1);
     state = state.copyWith(
       queue: List<Track>.unmodifiable(tracks),
       currentIndex: clampedIndex,
       clearError: true,
     );
-    await playAt(clampedIndex);
+    await playAt(clampedIndex, recordHistory: false);
   }
 
-  Future<void> playAt(int index) async {
+  /// Reorders tracks in the live queue via drag-and-drop while keeping
+  /// [currentIndex] and back/forward history pointed at the exact same tracks.
+  ///
+  /// When [adjustForRemoval] is `false` (used by Flutter's `onReorderItem`),
+  /// [newIndex] is already the final target slot index.
+  void reorderQueue(
+    int oldIndex,
+    int newIndex, {
+    bool adjustForRemoval = true,
+  }) {
+    if (state.queue.isEmpty) return;
+    if (oldIndex < 0 || oldIndex >= state.queue.length) return;
+    var targetIndex = newIndex;
+    if (adjustForRemoval && targetIndex > oldIndex) targetIndex -= 1;
+    targetIndex = targetIndex.clamp(0, state.queue.length - 1);
+    if (oldIndex == targetIndex) return;
+
+    final updated = List<Track>.from(state.queue);
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(targetIndex, moved);
+
+    int remapIndex(int idx) {
+      if (idx == oldIndex) return targetIndex;
+      if (oldIndex < idx && targetIndex >= idx) return idx - 1;
+      if (oldIndex > idx && targetIndex <= idx) return idx + 1;
+      return idx;
+    }
+
+    for (var i = 0; i < _backHistory.length; i++) {
+      _backHistory[i] = remapIndex(_backHistory[i]);
+    }
+    for (var i = 0; i < _forwardHistory.length; i++) {
+      _forwardHistory[i] = remapIndex(_forwardHistory[i]);
+    }
+
+    state = state.copyWith(
+      queue: List<Track>.unmodifiable(updated),
+      currentIndex: state.currentIndex >= 0
+          ? remapIndex(state.currentIndex)
+          : state.currentIndex,
+    );
+  }
+
+  Future<void> playAt(int index, {bool recordHistory = true}) async {
     if (index < 0 || index >= state.queue.length) return;
+    if (recordHistory &&
+        state.currentIndex >= 0 &&
+        state.currentIndex != index) {
+      _backHistory.add(state.currentIndex);
+      if (_backHistory.length > 64) _backHistory.removeAt(0);
+      _forwardHistory.clear();
+    }
     final reqId = ++_playRequestId;
+    _awaitingNewTrackPlayback = true;
 
     final ctx = await _ensureContext();
     if (reqId != _playRequestId) return;
@@ -363,7 +598,10 @@ class PlayerController extends Notifier<PlayerUiState> {
           'Поток недоступен для "${track.title}": ${playbackSource.reason}',
         );
       } else if (playbackSource is LocalFileSource) {
-        logHub.info('Player', 'Воспроизведение локального файла: ${track.title}');
+        logHub.info(
+          'Player',
+          'Воспроизведение локального файла: ${track.title}',
+        );
       } else if (playbackSource is DirectStreamSource) {
         logHub.info(
           'Player',
@@ -408,25 +646,121 @@ class PlayerController extends Notifier<PlayerUiState> {
       try {
         File(localPath).deleteSync();
       } catch (_) {}
-      ref.read(appLogHubProvider).warning(
-        'Cache',
-        'Удалён повреждённый кэш-файл для "${track.title}", загружаю поток из сети.',
-      );
+      ref
+          .read(appLogHubProvider)
+          .warning(
+            'Cache',
+            'Удалён повреждённый кэш-файл для "${track.title}", загружаю поток из сети.',
+          );
     }
 
-    // 2. Pre-resolved playback source attached to the Track entity.
+    // 2. Determine primary playback source (pre-attached or resolved by plugin).
+    PlaybackSource primary;
     if (track.playbackSource != null) {
-      return track.playbackSource!;
+      primary = track.playbackSource!;
+    } else {
+      final source = MusicSourceCatalog(ctx).findById(track.source);
+      if (source == null) {
+        return UnavailablePlaybackSource(
+          'Источник "${track.source}" не подключён.',
+        );
+      }
+      primary = await source.resolvePlayback(track.sourceId);
     }
 
-    // 3. Ask the originating MusicSource plugin dynamically.
-    final source = MusicSourceCatalog(ctx).findById(track.source);
-    if (source == null) {
-      return UnavailablePlaybackSource(
-        'Источник "${track.source}" не подключён.',
-      );
+    // 3. Cross-Source Full-Track Playback Bridge:
+    // Spotify Free / Public Links provide 30s previews or Connect URIs rather
+    // than direct full streams. When another direct-streaming source (Яндекс,
+    // YouTube Music, локальные файлы) is connected, seamlessly resolve the full
+    // track there and fall back to the 30s preview / Connect URI otherwise.
+    if (primary is ExternalConnectSource ||
+        primary is PreviewStreamSource ||
+        (track.source == 'spotify' && primary is UnavailablePlaybackSource)) {
+      final bridged = await _tryCrossSourceFullStream(ctx, track);
+      if (bridged != null) {
+        return bridged;
+      }
     }
-    return source.resolvePlayback(track.sourceId);
+
+    return primary;
+  }
+
+  Future<PlaybackSource?> _tryCrossSourceFullStream(
+    AppContext ctx,
+    Track track,
+  ) async {
+    final query = '${track.artist} ${track.title}'.trim();
+    if (query.isEmpty) return null;
+
+    final catalog = MusicSourceCatalog(ctx);
+    final connected = await catalog.authenticatedSources();
+    final candidates = connected
+        .where(
+          (s) =>
+              s.id != track.source &&
+              (s.capabilities.contains(PluginCapability.directStream) ||
+                  s.capabilities.contains(PluginCapability.localFiles)) &&
+              s.capabilities.contains(PluginCapability.search),
+        )
+        .toList();
+
+    // Prefer fast direct-stream providers in deterministic order.
+    const priority = <String, int>{'yandex': 0, 'youtube': 1, 'local': 2};
+    candidates.sort(
+      (a, b) => (priority[a.id] ?? 9).compareTo(priority[b.id] ?? 9),
+    );
+
+    final logHub = ref.read(appLogHubProvider);
+    final wantTitle = _normalizeMatchToken(track.title);
+    final wantArtist = _normalizeMatchToken(track.artist);
+
+    for (final alt in candidates) {
+      try {
+        final hits = await alt.search(query);
+        if (hits.isEmpty) continue;
+
+        Track best = hits.first;
+        var bestScore = -1;
+        for (final hit in hits.take(6)) {
+          final tNorm = _normalizeMatchToken(hit.title);
+          final aNorm = _normalizeMatchToken(hit.artist);
+          var score = 0;
+          if (tNorm == wantTitle) {
+            score += 4;
+          } else if (tNorm.contains(wantTitle) || wantTitle.contains(tNorm)) {
+            score += 2;
+          }
+          if (wantArtist.isNotEmpty &&
+              (aNorm.contains(wantArtist) || wantArtist.contains(aNorm))) {
+            score += 3;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            best = hit;
+          }
+        }
+
+        final resolved = await alt.resolvePlayback(best.sourceId);
+        if (resolved is DirectStreamSource || resolved is LocalFileSource) {
+          logHub.info(
+            'Player',
+            'Cross-source (${track.source} → ${alt.id}): найден полный поток "${best.artist} — ${best.title}"',
+          );
+          return resolved;
+        }
+      } catch (_) {
+        // Isolate errors per fallback provider and try the next one.
+      }
+    }
+    return null;
+  }
+
+  static String _normalizeMatchToken(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), ' ')
+        .replaceAll(RegExp(r'[^a-zа-яё0-9]+', unicode: true), ' ')
+        .trim();
   }
 
   static bool _isValidAudioFile(File file) {
@@ -525,10 +859,12 @@ class PlayerController extends Notifier<PlayerUiState> {
         _sleepTimer = null;
         state = state.copyWith(clearSleepTimer: true);
         unawaited(_boundPlayer?.pause());
-        ref.read(appLogHubProvider).info(
-          'Player',
-          'Таймер сна завершён: воспроизведение поставлено на паузу.',
-        );
+        ref
+            .read(appLogHubProvider)
+            .info(
+              'Player',
+              'Таймер сна завершён: воспроизведение поставлено на паузу.',
+            );
       } else {
         state = state.copyWith(sleepTimerRemaining: next);
       }
@@ -566,6 +902,7 @@ class PlayerController extends Notifier<PlayerUiState> {
 
   void toggleShuffle() {
     state = state.copyWith(isShuffleEnabled: !state.isShuffleEnabled);
+    _syncMediaControlModes();
   }
 
   void cycleRepeatMode() {
@@ -575,10 +912,26 @@ class PlayerController extends Notifier<PlayerUiState> {
       PlaybackRepeatMode.one => PlaybackRepeatMode.off,
     };
     state = state.copyWith(repeatMode: next);
+    _syncMediaControlModes();
   }
 
   Future<void> skipNext() async {
     if (state.queue.isEmpty) return;
+
+    // If the user previously stepped back 1..N tracks, always replay the exact
+    // tracks they stepped back from in order instead of skipping forward!
+    while (_forwardHistory.isNotEmpty) {
+      final candidate = _forwardHistory.removeLast();
+      if (candidate >= 0 &&
+          candidate < state.queue.length &&
+          candidate != state.currentIndex) {
+        if (state.currentIndex >= 0) {
+          _backHistory.add(state.currentIndex);
+        }
+        await playAt(candidate, recordHistory: false);
+        return;
+      }
+    }
 
     if (state.isShuffleEnabled && state.queue.length > 1) {
       var nextIdx = _rng.nextInt(state.queue.length);
@@ -601,10 +954,28 @@ class PlayerController extends Notifier<PlayerUiState> {
       await seek(Duration.zero);
       return;
     }
+
+    // Check explicit back history first (preserves exact path in Shuffle too)
+    while (_backHistory.isNotEmpty) {
+      final prevIdx = _backHistory.removeLast();
+      if (prevIdx >= 0 &&
+          prevIdx < state.queue.length &&
+          prevIdx != state.currentIndex) {
+        if (state.currentIndex >= 0) {
+          _forwardHistory.add(state.currentIndex);
+        }
+        await playAt(prevIdx, recordHistory: false);
+        return;
+      }
+    }
+
     if (state.currentIndex > 0) {
-      await playAt(state.currentIndex - 1);
-    } else if (state.repeatMode == PlaybackRepeatMode.all && state.queue.isNotEmpty) {
-      await playAt(state.queue.length - 1);
+      _forwardHistory.add(state.currentIndex);
+      await playAt(state.currentIndex - 1, recordHistory: false);
+    } else if (state.repeatMode == PlaybackRepeatMode.all &&
+        state.queue.isNotEmpty) {
+      _forwardHistory.add(state.currentIndex);
+      await playAt(state.queue.length - 1, recordHistory: false);
     } else if (state.hasTrack) {
       await seek(Duration.zero);
     }
@@ -642,12 +1013,14 @@ class PlayerController extends Notifier<PlayerUiState> {
         clearError: true,
       );
     } catch (error, stack) {
-      ref.read(appLogHubProvider).error(
-        'Cache',
-        'Ошибка скачивания "${track.title}"',
-        error: error,
-        stackTrace: stack,
-      );
+      ref
+          .read(appLogHubProvider)
+          .error(
+            'Cache',
+            'Ошибка скачивания "${track.title}"',
+            error: error,
+            stackTrace: stack,
+          );
       state = state.copyWith(
         isDownloadingCurrent: false,
         errorMessage: '$error',
@@ -685,92 +1058,22 @@ class PlayerController extends Notifier<PlayerUiState> {
     }
   }
 
-  /// Computes one FFT frame through the mounted Rust `dsp:visualizer` plugin.
-  /// Exposed cleanly for deterministic unit tests.
-  List<double> sampleFftFrame() {
-    final ctx = ref.read(kernelProvider).value?.context;
-    final visualizer = ctx?.tryGet<VisualizerDspService>('dsp:visualizer');
-    if (visualizer == null) {
-      return _smoothedBands;
-    }
-
-    final track = state.currentTrack;
-    Float32List rawBands;
-
-    final localPath = track?.localPath;
-    if (localPath != null &&
-        localPath.isNotEmpty &&
-        File(localPath).existsSync()) {
-      rawBands = visualizer.computeFileFftAt(
-        localPath,
-        state.position.inMilliseconds,
-      );
-    } else {
-      _fillBeatSyncedPcm(
-        bpm: track?.bpm ?? 120.0,
-        timeSec: _phaseSeconds,
-      );
-      rawBands = visualizer.computeFft(_excitationBuffer, 44100);
-    }
-
-    if (rawBands.isEmpty) return _smoothedBands;
-    final next = List<double>.filled(rawBands.length, 0.0);
-    for (var i = 0; i < rawBands.length; i++) {
-      final prev = i < _smoothedBands.length ? _smoothedBands[i] : 0.0;
-      final target = rawBands[i].clamp(0.0, 1.0);
-      final alpha = target > prev ? 0.55 : 0.22;
-      next[i] = prev + (target - prev) * alpha;
-    }
-    _smoothedBands = next;
-    return List<double>.unmodifiable(next);
-  }
-
-  void _fillBeatSyncedPcm({required double bpm, required double timeSec}) {
-    final beatHz = (bpm / 60.0).clamp(0.8, 3.5);
-    final beatPhase = (timeSec * beatHz) % 1.0;
-    final kickEnv = math.exp(-beatPhase * 7.0);
-    final midEnv = 0.45 + 0.35 * math.sin(timeSec * 3.1).abs();
-    final hiEnv = 0.22 + 0.2 * math.cos(timeSec * 6.7).abs();
-
-    const sr = 44100.0;
-    for (var i = 0; i < _fftFrameSamples; i++) {
-      final t = timeSec + i / sr;
-      final kick = 0.72 * kickEnv * math.sin(2 * math.pi * 68.0 * t);
-      final bass = 0.35 * math.sin(2 * math.pi * 185.0 * t);
-      final mid = 0.30 * midEnv * math.sin(2 * math.pi * 920.0 * t);
-      final treble = 0.18 * hiEnv * math.sin(2 * math.pi * 4200.0 * t);
-      _excitationBuffer[i] = (kick + bass + mid + treble).clamp(-1.0, 1.0);
-    }
-  }
-
-  void _startFftLoop() {
-    if (_fftTimer != null && _fftTimer!.isActive) return;
-    _fftTimer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-      _phaseSeconds += 0.016;
-      final frame = sampleFftFrame();
-      state = state.copyWith(spectrum: frame);
-    });
-  }
-
-  void _stopFftLoop({bool clearBars = false}) {
-    _fftTimer?.cancel();
-    _fftTimer = null;
-    if (clearBars) {
-      _smoothedBands = List<double>.filled(_fftBands, 0.0);
-      state = state.copyWith(
-        spectrum: List<double>.unmodifiable(_smoothedBands),
-      );
-    }
-  }
+  /// Returns a static zeroed spectrum list (beat visualizer removed globally).
+  List<double> sampleFftFrame() => List<double>.unmodifiable(_smoothedBands);
 
   void _cleanup() {
-    _fftTimer?.cancel();
-    _fftTimer = null;
     _sleepTimer?.cancel();
     _sleepTimer = null;
     _playerSub?.cancel();
     _playerSub = null;
+    _boundPlayer?.setSkipCallbacks();
     _boundPlayer = null;
+    final store = _sessionStore;
+    _sessionStore = null;
+    _sessionPersistenceEnabled = false;
+    if (store != null) {
+      unawaited(store.flush().catchError((Object _) {}));
+    }
   }
 }
 

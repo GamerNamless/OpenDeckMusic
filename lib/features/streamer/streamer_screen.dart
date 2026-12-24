@@ -62,6 +62,7 @@ class _StreamerScreenState extends ConsumerState<StreamerScreen> {
     _bind(service);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Стример • OBS Алерт'),
         actions: [

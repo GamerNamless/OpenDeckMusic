@@ -196,5 +196,110 @@ void main() {
       final pl = await source.getPlaylist('pl1');
       expect(pl.tracks.length, 140);
     });
+
+    test('imports Free Spotify public playlist URLs via embed __NEXT_DATA__ without Premium or OAuth',
+        () async {
+      final vault = InMemoryTokenVault();
+      await vault.saveSession(
+        'spotify',
+        const AuthSession(
+          accessToken: SpotifyMusicSource.publicLinksToken,
+          cookies: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+        ),
+      );
+
+      final embedHtml =
+          '<html><head></head><body><script id="__NEXT_DATA__" type="application/json">'
+          '${jsonEncode({
+            'props': {
+              'pageProps': {
+                'state': {
+                  'data': {
+                    'entity': {
+                      'name': 'Today Top Hits Free',
+                      'coverArt': {
+                        'sources': [
+                          {'url': 'https://i.scdn.co/image/cover1'},
+                        ],
+                      },
+                      'trackList': [
+                        {
+                          'uri': 'spotify:track:freeTrack1',
+                          'title': 'Blinding Lights',
+                          'subtitle': 'The Weeknd',
+                          'duration': 200040,
+                          'audioPreview': {
+                            'url': 'https://p.scdn.co/mp3-preview/free1',
+                          },
+                        },
+                        {
+                          'uri': 'spotify:track:freeTrack2',
+                          'title': 'Starboy',
+                          'subtitle': 'The Weeknd, Daft Punk',
+                          'duration': 230453,
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+          })}'
+          '</script></body></html>';
+
+      final mockClient = MockClient((request) async {
+        if (request.url.toString().contains('/embed/playlist/37i9dQZF1DXcBWIGoYBM5M')) {
+          return http.Response(embedHtml, 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final source = SpotifyMusicSource(httpClient: mockClient, tokenVault: vault);
+      expect(await source.isAuthenticated(), isTrue);
+
+      final playlists = await source.getUserPlaylists();
+      expect(playlists.length, 1);
+      expect(playlists.first.name, 'Today Top Hits Free');
+      expect(playlists.first.tracks.length, 2);
+      expect(playlists.first.tracks.first.title, 'Blinding Lights');
+      expect(playlists.first.tracks.first.playbackSource, isA<PreviewStreamSource>());
+      expect(playlists.first.tracks.last.playbackSource, isA<ExternalConnectSource>());
+    });
+
+    test('exchanges Free Spotify sp_dc cookie into web_player access token on 401 refresh',
+        () async {
+      final vault = InMemoryTokenVault();
+      await vault.saveSession(
+        'spotify',
+        const AuthSession(
+          accessToken: 'stale_web_tok',
+          cookies: 'sp_dc=AQFreeCookieValue123',
+        ),
+      );
+
+      var exchanged = false;
+      final mockClient = MockClient((request) async {
+        if (request.url.path == '/get_access_token') {
+          exchanged = true;
+          expect(request.headers['Cookie'], contains('sp_dc=AQFreeCookieValue123'));
+          return http.Response(
+            jsonEncode({
+              'accessToken': 'fresh_free_web_tok',
+              'accessTokenExpirationTimestampMs':
+                  DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final source = SpotifyMusicSource(httpClient: mockClient, tokenVault: vault);
+      final ok = await source.refreshAccessToken();
+      expect(ok, isTrue);
+      expect(exchanged, isTrue);
+      final updated = await vault.readSession('spotify');
+      expect(updated?.accessToken, 'fresh_free_web_tok');
+    });
   });
 }

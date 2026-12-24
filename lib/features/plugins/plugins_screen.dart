@@ -30,6 +30,7 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
     final visibilityNotifier = ref.read(pluginVisibilityProvider.notifier);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Плагины'),
         actions: [

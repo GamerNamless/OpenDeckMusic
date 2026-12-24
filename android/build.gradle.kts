@@ -17,6 +17,14 @@ subprojects {
 }
 subprojects {
     project.evaluationDependsOn(":app")
+    // AGP 9.x Android Lint invokes JDK 21's SequencedCollection.removeLast(),
+    // which crashes on JDK 17 hosts during plugin :lintVitalAnalyzeRelease.
+    // Disabling lintVital tasks also speeds up Release APK builds significantly.
+    tasks.configureEach {
+        if (name.contains("lintVital", ignoreCase = true)) {
+            enabled = false
+        }
+    }
 }
 
 tasks.register<Delete>("clean") {

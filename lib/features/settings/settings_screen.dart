@@ -12,6 +12,7 @@ import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/plugins/plugin_catalog.dart';
 import '../../core/router/app_router.dart';
+import '../../core/system/background_mode.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/update_checker.dart';
 import '../../domain/usecases/export_library.dart';
@@ -20,11 +21,13 @@ import '../auth/auth_controller.dart';
 import '../plugins/plugin_config_dialogs.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import 'widgets/appearance_customization_panel.dart';
+import 'widgets/appearance_studio_window.dart';
 import 'widgets/log_viewer_card.dart';
 
 enum _SettingsSection {
   all,
   appearance,
+  background,
   general,
   visibilityAndPlugins,
   diagnostics,
@@ -287,6 +290,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final authAsync = ref.watch(authControllerProvider);
     final visibility = ref.watch(pluginVisibilityProvider);
     final visibilityNotifier = ref.read(pluginVisibilityProvider.notifier);
+    final bgSettings = ref.watch(backgroundModeProvider);
+    final bgNotifier = ref.read(backgroundModeProvider.notifier);
     final logs = ref.watch(appLogsProvider);
     final errorCount = logs.where((e) => e.level == AppLogLevel.error).length;
     final tokens = context.tokens;
@@ -298,6 +303,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _activeSection == _SettingsSection.all ||
         _activeSection == _SettingsSection.appearance ||
         _activeSection == _SettingsSection.general;
+    final showBackground =
+        _activeSection == _SettingsSection.all ||
+        _activeSection == _SettingsSection.background;
     final showPluginsSection =
         _activeSection == _SettingsSection.all ||
         _activeSection == _SettingsSection.visibilityAndPlugins;
@@ -306,9 +314,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _activeSection == _SettingsSection.diagnostics;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Настройки'),
         actions: [
+          IconButton(
+            key: const Key('settings-open-studio-appbar-btn'),
+            tooltip: 'Открыть редактор внешнего вида',
+            onPressed: () => openAppearanceStudioWindow(context),
+            icon: Icon(Icons.auto_fix_high_rounded, size: 20, color: tokens.accent),
+          ),
+          if (Platform.isWindows)
+            IconButton(
+              key: const Key('settings-hide-to-tray-btn'),
+              tooltip: 'Свернуть в трей (работа в фоне)',
+              onPressed: bgNotifier.hideToTray,
+              icon: const Icon(Icons.minimize_rounded, size: 20),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: ActionChip(
@@ -329,58 +351,85 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       body: SingleChildScrollView(
         key: const Key('settings-list-view'),
         controller: _scrollController,
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-          // Settings sub-tabs for quick switching (incl. dedicated Visibility & Plugins tab)
-          Wrap(
-            key: const Key('settings-section-tabs'),
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              ChoiceChip(
-                key: const Key('settings-tab-all'),
-                label: const Text('Все'),
-                selected: _activeSection == _SettingsSection.all,
-                onSelected: (_) =>
-                    setState(() => _activeSection = _SettingsSection.all),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 880),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+          // Redesigned pill navigation bar for Settings sections
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
+              border: Border.all(
+                color: tokens.borderSubtle.withValues(alpha: tokens.borderOpacity),
               ),
-              ChoiceChip(
-                key: const Key('settings-tab-appearance'),
-                avatar: const Icon(Icons.palette_outlined, size: 15),
-                label: const Text('Внешний вид'),
-                selected: _activeSection == _SettingsSection.appearance,
-                onSelected: (_) =>
-                    setState(() => _activeSection = _SettingsSection.appearance),
-              ),
-              ChoiceChip(
-                key: const Key('settings-tab-general'),
-                label: const Text('Сервисы'),
-                selected: _activeSection == _SettingsSection.general,
-                onSelected: (_) =>
-                    setState(() => _activeSection = _SettingsSection.general),
-              ),
-              ChoiceChip(
-                key: const Key('settings-tab-plugins'),
-                avatar: const Icon(Icons.visibility_outlined, size: 16),
-                label: const Text('Видимость и плагины'),
-                selected:
-                    _activeSection == _SettingsSection.visibilityAndPlugins,
-                onSelected: (_) => setState(
-                  () => _activeSection = _SettingsSection.visibilityAndPlugins,
+            ),
+            child: Wrap(
+              key: const Key('settings-section-tabs'),
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                ChoiceChip(
+                  key: const Key('settings-tab-all'),
+                  label: const Text('Все'),
+                  selected: _activeSection == _SettingsSection.all,
+                  onSelected: (_) =>
+                      setState(() => _activeSection = _SettingsSection.all),
                 ),
-              ),
-              ChoiceChip(
-                key: const Key('settings-tab-diagnostics'),
-                avatar: const Icon(Icons.terminal_rounded, size: 16),
-                label: Text(errorCount > 0 ? 'Логи ($errorCount)' : 'Логи и бэкап'),
-                selected: _activeSection == _SettingsSection.diagnostics,
-                onSelected: (_) => setState(
-                  () => _activeSection = _SettingsSection.diagnostics,
+                ChoiceChip(
+                  key: const Key('settings-tab-appearance'),
+                  avatar: const Icon(Icons.palette_outlined, size: 15),
+                  label: const Text('Внешний вид'),
+                  selected: _activeSection == _SettingsSection.appearance,
+                  onSelected: (_) => setState(
+                    () => _activeSection = _SettingsSection.appearance,
+                  ),
                 ),
-              ),
-            ],
+                ChoiceChip(
+                  key: const Key('settings-tab-background'),
+                  avatar: const Icon(Icons.layers_outlined, size: 15),
+                  label: const Text('Фон и трей'),
+                  selected: _activeSection == _SettingsSection.background,
+                  onSelected: (_) => setState(
+                    () => _activeSection = _SettingsSection.background,
+                  ),
+                ),
+                ChoiceChip(
+                  key: const Key('settings-tab-general'),
+                  avatar: const Icon(Icons.link_rounded, size: 15),
+                  label: const Text('Сервисы'),
+                  selected: _activeSection == _SettingsSection.general,
+                  onSelected: (_) =>
+                      setState(() => _activeSection = _SettingsSection.general),
+                ),
+                ChoiceChip(
+                  key: const Key('settings-tab-plugins'),
+                  avatar: const Icon(Icons.visibility_outlined, size: 15),
+                  label: const Text('Видимость и плагины'),
+                  selected:
+                      _activeSection == _SettingsSection.visibilityAndPlugins,
+                  onSelected: (_) => setState(
+                    () =>
+                        _activeSection = _SettingsSection.visibilityAndPlugins,
+                  ),
+                ),
+                ChoiceChip(
+                  key: const Key('settings-tab-diagnostics'),
+                  avatar: const Icon(Icons.terminal_rounded, size: 15),
+                  label: Text(
+                    errorCount > 0 ? 'Логи ($errorCount)' : 'Логи и бэкап',
+                  ),
+                  selected: _activeSection == _SettingsSection.diagnostics,
+                  onSelected: (_) => setState(
+                    () => _activeSection = _SettingsSection.diagnostics,
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           SmoothEntrance(
@@ -525,6 +574,75 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           const SizedBox(height: 10),
           const AppearanceCustomizationPanel(),
+          ],
+
+          // 2.5 Background Playback & Windows System Tray
+          if (showBackground) ...[
+          const SizedBox(height: 18),
+          Text(
+            'Фоновый режим и системный трей',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 10),
+          Card(
+            key: const Key('settings-background-card'),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    key: const Key('settings-bg-enable-switch'),
+                    title: const Text('Работа в фоновом режиме'),
+                    subtitle: const Text(
+                      'Музыка, очередь и OBS-сервер продолжают работать после закрытия окна',
+                    ),
+                    value: bgSettings.keepRunningInBackground,
+                    onChanged: bgNotifier.setKeepRunningInBackground,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-bg-tray-switch'),
+                    title: const Text('Сворачивать в системный трей по кнопке «×»'),
+                    subtitle: const Text(
+                      'Windows: иконка в трее с меню (Открыть / Пауза / След. трек / Выход)',
+                    ),
+                    value: bgSettings.minimizeToTrayOnClose,
+                    onChanged: bgSettings.keepRunningInBackground
+                        ? bgNotifier.setMinimizeToTrayOnClose
+                        : null,
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings-bg-tooltip-switch'),
+                    title: const Text('Показывать текущий трек при наведении на трей'),
+                    value: bgSettings.showTrayTrackTooltip,
+                    onChanged: bgSettings.keepRunningInBackground
+                        ? bgNotifier.setShowTrayTrackTooltip
+                        : null,
+                  ),
+                  if (Platform.isWindows)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: bgNotifier.hideToTray,
+                            icon: const Icon(Icons.minimize_rounded, size: 17),
+                            label: const Text('Свернуть в трей сейчас'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: bgNotifier.quitCompletely,
+                            icon: const Icon(Icons.power_settings_new_rounded, size: 16),
+                            label: const Text('Полностью выйти'),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
           ],
 
           // 3. Visibility & Plugin Manager
@@ -895,6 +1013,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
         ],
+        ),
+          ),
         ),
       ),
     );

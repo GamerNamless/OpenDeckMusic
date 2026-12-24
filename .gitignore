@@ -62,3 +62,8 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local OS metadata and generated golden-test failure artifacts
+desktop.ini
+Thumbs.db
+/test/failures/

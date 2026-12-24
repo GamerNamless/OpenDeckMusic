@@ -93,6 +93,30 @@ class AccentPreset {
       primary: Color(0xFF2CE5C6),
       secondary: Color(0xFF4DA3FF),
     ),
+    AccentPreset(
+      id: 'lavender',
+      name: 'Лаванда',
+      primary: Color(0xFFB79CFF),
+      secondary: Color(0xFFFF8FB8),
+    ),
+    AccentPreset(
+      id: 'ocean',
+      name: 'Океан',
+      primary: Color(0xFF38BDF8),
+      secondary: Color(0xFF22D3EE),
+    ),
+    AccentPreset(
+      id: 'sunset',
+      name: 'Закат',
+      primary: Color(0xFFFF8A5B),
+      secondary: Color(0xFFFF5E9C),
+    ),
+    AccentPreset(
+      id: 'mono',
+      name: 'Монохром',
+      primary: Color(0xFFE5E7EB),
+      secondary: Color(0xFF9CA3AF),
+    ),
   ];
 }
 
@@ -105,20 +129,40 @@ class AppearanceSettings {
     this.secondaryColor = const Color(0xFF1ED760),
     this.customCanvasColor,
     this.customSurfaceColor,
+    this.customElevatedColor,
     this.customBorderColor,
     this.customTextColor,
+    this.customSecondaryTextColor,
     this.uiScale = UiScalePreset.compact,
     this.uiScaleFactor = 0.90,
-    this.cardRadius = 13.0,
+    this.cardRadius = 14.0,
     this.buttonRadius = 11.0,
-    this.sidebarWidth = 180.0,
-    this.glowIntensity = 1.0,
+    this.borderWidth = 1.0,
+    this.sidebarWidth = 186.0,
+    this.glowIntensity = 0.85,
+    this.borderOpacity = 0.85,
     this.animationScale = 1.0,
-    this.showFftVisualizer = true,
+    this.showFftVisualizer = false,
     this.fftStyle = FftVisualizerStyle.bars,
-    this.fftBarCount = 32,
+    this.fftBarCount = 36,
+    this.fftSensitivity = 1.25,
+    this.coverShape = CoverArtShape.rounded,
+    this.coverSize = 212.0,
+    this.coverBounce = false,
+    this.showPlayerBadges = true,
+    this.showTrackTags = true,
+    this.glassOpacity = 0.85,
+    this.ambientGradient = true,
+    this.density = UiDensity.compact,
     this.compactMiniPlayer = false,
+    this.miniPlayerHeight = 60.0,
+    this.backgroundStyle = AppBackgroundStyle.aurora,
+    this.surfaceStyle = AppSurfaceStyle.glass,
+    this.miniPlayerStyle = MiniPlayerStyle.floating,
+    this.playerLayoutStyle = PlayerLayoutStyle.auto,
   });
+
+  static const String storageFormat = 'opendeck_style_v5';
 
   final AppThemeMode mode;
   final String accentId;
@@ -126,19 +170,37 @@ class AppearanceSettings {
   final Color secondaryColor;
   final Color? customCanvasColor;
   final Color? customSurfaceColor;
+  final Color? customElevatedColor;
   final Color? customBorderColor;
   final Color? customTextColor;
+  final Color? customSecondaryTextColor;
   final UiScalePreset uiScale;
   final double uiScaleFactor;
   final double cardRadius;
   final double buttonRadius;
+  final double borderWidth;
   final double sidebarWidth;
   final double glowIntensity;
+  final double borderOpacity;
   final double animationScale;
   final bool showFftVisualizer;
   final FftVisualizerStyle fftStyle;
   final int fftBarCount;
+  final double fftSensitivity;
+  final CoverArtShape coverShape;
+  final double coverSize;
+  final bool coverBounce;
+  final bool showPlayerBadges;
+  final bool showTrackTags;
+  final double glassOpacity;
+  final bool ambientGradient;
+  final UiDensity density;
   final bool compactMiniPlayer;
+  final double miniPlayerHeight;
+  final AppBackgroundStyle backgroundStyle;
+  final AppSurfaceStyle surfaceStyle;
+  final MiniPlayerStyle miniPlayerStyle;
+  final PlayerLayoutStyle playerLayoutStyle;
 
   AppearanceSettings copyWith({
     AppThemeMode? mode,
@@ -149,21 +211,41 @@ class AppearanceSettings {
     bool clearCustomCanvas = false,
     Color? customSurfaceColor,
     bool clearCustomSurface = false,
+    Color? customElevatedColor,
+    bool clearCustomElevated = false,
     Color? customBorderColor,
     bool clearCustomBorder = false,
     Color? customTextColor,
     bool clearCustomText = false,
+    Color? customSecondaryTextColor,
+    bool clearCustomSecondaryText = false,
     UiScalePreset? uiScale,
     double? uiScaleFactor,
     double? cardRadius,
     double? buttonRadius,
+    double? borderWidth,
     double? sidebarWidth,
     double? glowIntensity,
+    double? borderOpacity,
     double? animationScale,
     bool? showFftVisualizer,
     FftVisualizerStyle? fftStyle,
     int? fftBarCount,
+    double? fftSensitivity,
+    CoverArtShape? coverShape,
+    double? coverSize,
+    bool? coverBounce,
+    bool? showPlayerBadges,
+    bool? showTrackTags,
+    double? glassOpacity,
+    bool? ambientGradient,
+    UiDensity? density,
     bool? compactMiniPlayer,
+    double? miniPlayerHeight,
+    AppBackgroundStyle? backgroundStyle,
+    AppSurfaceStyle? surfaceStyle,
+    MiniPlayerStyle? miniPlayerStyle,
+    PlayerLayoutStyle? playerLayoutStyle,
   }) {
     return AppearanceSettings(
       mode: mode ?? this.mode,
@@ -176,28 +258,50 @@ class AppearanceSettings {
       customSurfaceColor: clearCustomSurface
           ? null
           : (customSurfaceColor ?? this.customSurfaceColor),
+      customElevatedColor: clearCustomElevated
+          ? null
+          : (customElevatedColor ?? this.customElevatedColor),
       customBorderColor: clearCustomBorder
           ? null
           : (customBorderColor ?? this.customBorderColor),
       customTextColor: clearCustomText
           ? null
           : (customTextColor ?? this.customTextColor),
+      customSecondaryTextColor: clearCustomSecondaryText
+          ? null
+          : (customSecondaryTextColor ?? this.customSecondaryTextColor),
       uiScale: uiScale ?? this.uiScale,
       uiScaleFactor: uiScaleFactor ?? this.uiScaleFactor,
       cardRadius: cardRadius ?? this.cardRadius,
       buttonRadius: buttonRadius ?? this.buttonRadius,
+      borderWidth: borderWidth ?? this.borderWidth,
       sidebarWidth: sidebarWidth ?? this.sidebarWidth,
       glowIntensity: glowIntensity ?? this.glowIntensity,
+      borderOpacity: borderOpacity ?? this.borderOpacity,
       animationScale: animationScale ?? this.animationScale,
       showFftVisualizer: showFftVisualizer ?? this.showFftVisualizer,
       fftStyle: fftStyle ?? this.fftStyle,
       fftBarCount: fftBarCount ?? this.fftBarCount,
+      fftSensitivity: fftSensitivity ?? this.fftSensitivity,
+      coverShape: coverShape ?? this.coverShape,
+      coverSize: coverSize ?? this.coverSize,
+      coverBounce: coverBounce ?? this.coverBounce,
+      showPlayerBadges: showPlayerBadges ?? this.showPlayerBadges,
+      showTrackTags: showTrackTags ?? this.showTrackTags,
+      glassOpacity: glassOpacity ?? this.glassOpacity,
+      ambientGradient: ambientGradient ?? this.ambientGradient,
+      density: density ?? this.density,
       compactMiniPlayer: compactMiniPlayer ?? this.compactMiniPlayer,
+      miniPlayerHeight: miniPlayerHeight ?? this.miniPlayerHeight,
+      backgroundStyle: backgroundStyle ?? this.backgroundStyle,
+      surfaceStyle: surfaceStyle ?? this.surfaceStyle,
+      miniPlayerStyle: miniPlayerStyle ?? this.miniPlayerStyle,
+      playerLayoutStyle: playerLayoutStyle ?? this.playerLayoutStyle,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-    'format': 'opendeck_style_v1',
+    'format': storageFormat,
     'mode': mode.name,
     'accentId': accentId,
     'accentColor': colorToHex(accentColor),
@@ -206,29 +310,44 @@ class AppearanceSettings {
       'customCanvasColor': colorToHex(customCanvasColor!),
     if (customSurfaceColor != null)
       'customSurfaceColor': colorToHex(customSurfaceColor!),
+    if (customElevatedColor != null)
+      'customElevatedColor': colorToHex(customElevatedColor!),
     if (customBorderColor != null)
       'customBorderColor': colorToHex(customBorderColor!),
     if (customTextColor != null)
       'customTextColor': colorToHex(customTextColor!),
+    if (customSecondaryTextColor != null)
+      'customSecondaryTextColor': colorToHex(customSecondaryTextColor!),
     'uiScale': uiScale.name,
     'uiScaleFactor': uiScaleFactor,
     'cardRadius': cardRadius,
     'buttonRadius': buttonRadius,
+    'borderWidth': borderWidth,
     'sidebarWidth': sidebarWidth,
     'glowIntensity': glowIntensity,
+    'borderOpacity': borderOpacity,
     'animationScale': animationScale,
     'showFftVisualizer': showFftVisualizer,
     'fftStyle': fftStyle.name,
     'fftBarCount': fftBarCount,
+    'fftSensitivity': fftSensitivity,
+    'coverShape': coverShape.name,
+    'coverSize': coverSize,
+    'coverBounce': coverBounce,
+    'showPlayerBadges': showPlayerBadges,
+    'showTrackTags': showTrackTags,
+    'glassOpacity': glassOpacity,
+    'ambientGradient': ambientGradient,
+    'density': density.name,
     'compactMiniPlayer': compactMiniPlayer,
+    'miniPlayerHeight': miniPlayerHeight,
+    'backgroundStyle': backgroundStyle.name,
+    'surfaceStyle': surfaceStyle.name,
+    'miniPlayerStyle': miniPlayerStyle.name,
+    'playerLayoutStyle': playerLayoutStyle.name,
   };
 
   factory AppearanceSettings.fromJson(Map<String, dynamic> json) {
-    final modeName = json['mode'] as String?;
-    final mode = AppThemeMode.values.firstWhere(
-      (m) => m.name == modeName,
-      orElse: () => AppThemeMode.dark,
-    );
     final accentId = json['accentId'] as String? ?? 'yandex_gold';
     final preset = AccentPreset.presets.firstWhere(
       (p) => p.id == accentId,
@@ -239,15 +358,36 @@ class AppearanceSettings {
       (s) => s.name == scaleName,
       orElse: () => UiScalePreset.compact,
     );
-    final fftName = json['fftStyle'] as String?;
-    final fftStyle = FftVisualizerStyle.values.firstWhere(
-      (s) => s.name == fftName,
-      orElse: () => FftVisualizerStyle.bars,
+    final coverName = json['coverShape'] as String?;
+    final coverShape = CoverArtShape.values.firstWhere(
+      (c) => c.name == coverName,
+      orElse: () => CoverArtShape.rounded,
+    );
+    final densityName = json['density'] as String?;
+    final density = UiDensity.values.firstWhere(
+      (d) => d.name == densityName,
+      orElse: () => UiDensity.compact,
     );
     final rawFactor = (json['uiScaleFactor'] as num?)?.toDouble();
+    final backgroundStyle = AppBackgroundStyle.values.firstWhere(
+      (style) => style.name == json['backgroundStyle'],
+      orElse: () => AppBackgroundStyle.aurora,
+    );
+    final surfaceStyle = AppSurfaceStyle.values.firstWhere(
+      (style) => style.name == json['surfaceStyle'],
+      orElse: () => AppSurfaceStyle.glass,
+    );
+    final miniPlayerStyle = MiniPlayerStyle.values.firstWhere(
+      (style) => style.name == json['miniPlayerStyle'],
+      orElse: () => MiniPlayerStyle.floating,
+    );
+    final playerLayoutStyle = PlayerLayoutStyle.values.firstWhere(
+      (style) => style.name == json['playerLayoutStyle'],
+      orElse: () => PlayerLayoutStyle.auto,
+    );
 
     return AppearanceSettings(
-      mode: mode,
+      mode: AppThemeMode.dark,
       accentId: accentId,
       accentColor:
           tryParseHexColor(json['accentColor'] as String?) ?? preset.primary,
@@ -258,24 +398,64 @@ class AppearanceSettings {
       customSurfaceColor: tryParseHexColor(
         json['customSurfaceColor'] as String?,
       ),
+      customElevatedColor: tryParseHexColor(
+        json['customElevatedColor'] as String?,
+      ),
       customBorderColor: tryParseHexColor(json['customBorderColor'] as String?),
       customTextColor: tryParseHexColor(json['customTextColor'] as String?),
+      customSecondaryTextColor: tryParseHexColor(
+        json['customSecondaryTextColor'] as String?,
+      ),
       uiScale: scale,
-      uiScaleFactor: (rawFactor ?? scale.textScale).clamp(0.80, 1.18),
-      cardRadius:
-          ((json['cardRadius'] as num?)?.toDouble() ?? 13.0).clamp(4.0, 24.0),
-      buttonRadius:
-          ((json['buttonRadius'] as num?)?.toDouble() ?? 11.0).clamp(4.0, 24.0),
-      sidebarWidth: ((json['sidebarWidth'] as num?)?.toDouble() ?? 180.0)
-          .clamp(148.0, 236.0),
-      glowIntensity: ((json['glowIntensity'] as num?)?.toDouble() ?? 1.0)
-          .clamp(0.0, 1.6),
+      uiScaleFactor: (rawFactor ?? scale.textScale).clamp(0.80, 1.20),
+      cardRadius: ((json['cardRadius'] as num?)?.toDouble() ?? 14.0).clamp(
+        0.0,
+        28.0,
+      ),
+      buttonRadius: ((json['buttonRadius'] as num?)?.toDouble() ?? 11.0).clamp(
+        0.0,
+        24.0,
+      ),
+      borderWidth: ((json['borderWidth'] as num?)?.toDouble() ?? 1.0).clamp(
+        0.5,
+        2.5,
+      ),
+      sidebarWidth: ((json['sidebarWidth'] as num?)?.toDouble() ?? 186.0).clamp(
+        148.0,
+        244.0,
+      ),
+      glowIntensity: ((json['glowIntensity'] as num?)?.toDouble() ?? 0.85)
+          .clamp(0.0, 1.8),
+      borderOpacity: ((json['borderOpacity'] as num?)?.toDouble() ?? 0.85)
+          .clamp(0.0, 1.0),
       animationScale: ((json['animationScale'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.0, 1.6),
-      showFftVisualizer: json['showFftVisualizer'] as bool? ?? true,
-      fftStyle: fftStyle,
-      fftBarCount: ((json['fftBarCount'] as num?)?.toInt() ?? 32).clamp(16, 48),
+      showFftVisualizer: false,
+      fftStyle: FftVisualizerStyle.bars,
+      fftBarCount: ((json['fftBarCount'] as num?)?.toInt() ?? 36).clamp(16, 48),
+      fftSensitivity: ((json['fftSensitivity'] as num?)?.toDouble() ?? 1.25)
+          .clamp(0.5, 2.0),
+      coverShape: coverShape,
+      coverSize: ((json['coverSize'] as num?)?.toDouble() ?? 212.0).clamp(
+        170.0,
+        248.0,
+      ),
+      coverBounce: false,
+      showPlayerBadges: json['showPlayerBadges'] as bool? ?? true,
+      showTrackTags: json['showTrackTags'] as bool? ?? true,
+      glassOpacity: ((json['glassOpacity'] as num?)?.toDouble() ?? 0.85).clamp(
+        0.45,
+        1.0,
+      ),
+      ambientGradient: json['ambientGradient'] as bool? ?? true,
+      density: density,
       compactMiniPlayer: json['compactMiniPlayer'] as bool? ?? false,
+      miniPlayerHeight: ((json['miniPlayerHeight'] as num?)?.toDouble() ?? 60.0)
+          .clamp(50.0, 76.0),
+      backgroundStyle: backgroundStyle,
+      surfaceStyle: surfaceStyle,
+      miniPlayerStyle: miniPlayerStyle,
+      playerLayoutStyle: playerLayoutStyle,
     );
   }
 }
@@ -304,7 +484,8 @@ class SavedUiStyle {
   factory SavedUiStyle.fromJson(Map<String, dynamic> json) {
     final rawSettings = json['settings'];
     return SavedUiStyle(
-      id: (json['id'] as String?) ??
+      id:
+          (json['id'] as String?) ??
           'style_${DateTime.now().microsecondsSinceEpoch}',
       name: (json['name'] as String?) ?? 'Пользовательский стиль',
       settings: rawSettings is Map<String, dynamic>
@@ -328,7 +509,9 @@ class SavedUiStyle {
         customBorderColor: Color(0xFF262D42),
         cardRadius: 14,
         buttonRadius: 12,
-        fftStyle: FftVisualizerStyle.mirror,
+        backgroundStyle: AppBackgroundStyle.mesh,
+        surfaceStyle: AppSurfaceStyle.glass,
+        fftStyle: FftVisualizerStyle.auraRing,
       ),
     ),
     SavedUiStyle(
@@ -352,6 +535,8 @@ class SavedUiStyle {
         accentColor: Color(0xFF1ED760),
         secondaryColor: Color(0xFF2CE5C6),
         cardRadius: 12,
+        backgroundStyle: AppBackgroundStyle.solid,
+        surfaceStyle: AppSurfaceStyle.solid,
       ),
     ),
     SavedUiStyle(
@@ -369,7 +554,9 @@ class SavedUiStyle {
         cardRadius: 8,
         buttonRadius: 8,
         glowIntensity: 1.4,
-        fftStyle: FftVisualizerStyle.dots,
+        backgroundStyle: AppBackgroundStyle.mesh,
+        surfaceStyle: AppSurfaceStyle.outline,
+        fftStyle: FftVisualizerStyle.auraRing,
       ),
     ),
     SavedUiStyle(
@@ -386,6 +573,66 @@ class SavedUiStyle {
         customBorderColor: Color(0xFF343D4D),
         cardRadius: 10,
         glowIntensity: 0.4,
+        backgroundStyle: AppBackgroundStyle.solid,
+        surfaceStyle: AppSurfaceStyle.solid,
+      ),
+    ),
+    SavedUiStyle(
+      id: 'builtin_ocean_glass',
+      name: 'Океанское стекло',
+      isBuiltIn: true,
+      settings: AppearanceSettings(
+        accentId: 'ocean',
+        accentColor: Color(0xFF38BDF8),
+        secondaryColor: Color(0xFF22D3EE),
+        customCanvasColor: Color(0xFF07141D),
+        customSurfaceColor: Color(0xFF0D2230),
+        customBorderColor: Color(0xFF1D3B4D),
+        cardRadius: 18,
+        buttonRadius: 14,
+        backgroundStyle: AppBackgroundStyle.mesh,
+        surfaceStyle: AppSurfaceStyle.glass,
+        playerLayoutStyle: PlayerLayoutStyle.split,
+        glowIntensity: 1.15,
+      ),
+    ),
+    SavedUiStyle(
+      id: 'builtin_sunset_vinyl',
+      name: 'Закатный винил',
+      isBuiltIn: true,
+      settings: AppearanceSettings(
+        accentId: 'sunset',
+        accentColor: Color(0xFFFF8A5B),
+        secondaryColor: Color(0xFFFFC46B),
+        customCanvasColor: Color(0xFF1B1014),
+        customSurfaceColor: Color(0xFF28161F),
+        customBorderColor: Color(0xFF462A36),
+        cardRadius: 22,
+        buttonRadius: 16,
+        coverShape: CoverArtShape.circle,
+        backgroundStyle: AppBackgroundStyle.aurora,
+        surfaceStyle: AppSurfaceStyle.glass,
+        playerLayoutStyle: PlayerLayoutStyle.split,
+        glowIntensity: 1.25,
+      ),
+    ),
+    SavedUiStyle(
+      id: 'builtin_forest_calm',
+      name: 'Лесной минимал',
+      isBuiltIn: true,
+      settings: AppearanceSettings(
+        accentId: 'custom',
+        accentColor: Color(0xFF9CCB8A),
+        secondaryColor: Color(0xFFE3C77A),
+        customCanvasColor: Color(0xFF0C1511),
+        customSurfaceColor: Color(0xFF15211B),
+        customBorderColor: Color(0xFF273A2F),
+        cardRadius: 13,
+        buttonRadius: 11,
+        backgroundStyle: AppBackgroundStyle.aurora,
+        surfaceStyle: AppSurfaceStyle.solid,
+        glowIntensity: 0.45,
+        playerLayoutStyle: PlayerLayoutStyle.compact,
       ),
     ),
   ];
@@ -432,7 +679,10 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
     try {
       final file = await _resolveFile();
       if (file == null) return;
-      final custom = all.where((s) => !s.isBuiltIn).map((s) => s.toJson()).toList();
+      final custom = all
+          .where((s) => !s.isBuiltIn)
+          .map((s) => s.toJson())
+          .toList();
       await file.writeAsString(jsonEncode(custom));
     } catch (_) {}
   }
@@ -490,7 +740,12 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
       if (file == null || !file.existsSync()) return;
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is Map<String, dynamic> && ref.mounted) {
-        state = AppearanceSettings.fromJson(decoded);
+        final loaded = AppearanceSettings.fromJson(decoded);
+        state = loaded;
+        // Persist migrated v3 format so legacy PC mirror setting stays upgraded.
+        if (decoded['format'] != AppearanceSettings.storageFormat) {
+          unawaited(_saveToDisk(loaded));
+        }
       }
     } catch (_) {}
   }
@@ -534,8 +789,10 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
     Color? secondary,
     Color? canvas,
     Color? surface,
+    Color? elevated,
     Color? border,
     Color? text,
+    Color? secondaryText,
   }) {
     _update(
       state.copyWith(
@@ -544,15 +801,22 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
         secondaryColor: secondary,
         customCanvasColor: canvas,
         customSurfaceColor: surface,
+        customElevatedColor: elevated,
         customBorderColor: border,
         customTextColor: text,
+        customSecondaryTextColor: secondaryText,
       ),
     );
   }
 
-  void setUiScale(UiScalePreset scale) => _update(
-    state.copyWith(uiScale: scale, uiScaleFactor: scale.textScale),
-  );
+  void setBorderWidth(double width) =>
+      _update(state.copyWith(borderWidth: width.clamp(0.5, 2.5)));
+
+  void setMiniPlayerHeight(double height) =>
+      _update(state.copyWith(miniPlayerHeight: height.clamp(50.0, 76.0)));
+
+  void setUiScale(UiScalePreset scale) =>
+      _update(state.copyWith(uiScale: scale, uiScaleFactor: scale.textScale));
 
   void setUiScaleFactor(double factor) =>
       _update(state.copyWith(uiScaleFactor: factor.clamp(0.80, 1.18)));
@@ -569,6 +833,18 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
   void setGlowIntensity(double intensity) =>
       _update(state.copyWith(glowIntensity: intensity.clamp(0.0, 1.6)));
 
+  void setBorderOpacity(double opacity) =>
+      _update(state.copyWith(borderOpacity: opacity.clamp(0.0, 1.0)));
+
+  void setCoverShape(CoverArtShape shape) =>
+      _update(state.copyWith(coverShape: shape));
+
+  void setAmbientGradient(bool enabled) =>
+      _update(state.copyWith(ambientGradient: enabled));
+
+  void setDensity(UiDensity density) =>
+      _update(state.copyWith(density: density));
+
   void setAnimationScale(double scale) =>
       _update(state.copyWith(animationScale: scale.clamp(0.0, 1.6)));
 
@@ -581,8 +857,44 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
   void setFftBarCount(int count) =>
       _update(state.copyWith(fftBarCount: count.clamp(16, 48)));
 
+  void setFftSensitivity(double sensitivity) =>
+      _update(state.copyWith(fftSensitivity: sensitivity.clamp(0.5, 2.0)));
+
+  void setCoverSize(double size) =>
+      _update(state.copyWith(coverSize: size.clamp(170.0, 248.0)));
+
+  void setCoverBounce(bool bounce) =>
+      _update(state.copyWith(coverBounce: bounce));
+
+  void setShowPlayerBadges(bool show) =>
+      _update(state.copyWith(showPlayerBadges: show));
+
+  void setShowTrackTags(bool show) =>
+      _update(state.copyWith(showTrackTags: show));
+
+  void setGlassOpacity(double opacity) =>
+      _update(state.copyWith(glassOpacity: opacity.clamp(0.45, 1.0)));
+
   void setCompactMiniPlayer(bool compact) =>
       _update(state.copyWith(compactMiniPlayer: compact));
+
+  void setBackgroundStyle(AppBackgroundStyle style) => _update(
+    state.copyWith(
+      backgroundStyle: style,
+      ambientGradient: style == AppBackgroundStyle.solid
+          ? state.ambientGradient
+          : true,
+    ),
+  );
+
+  void setSurfaceStyle(AppSurfaceStyle style) =>
+      _update(state.copyWith(surfaceStyle: style));
+
+  void setMiniPlayerStyle(MiniPlayerStyle style) =>
+      _update(state.copyWith(miniPlayerStyle: style));
+
+  void setPlayerLayoutStyle(PlayerLayoutStyle style) =>
+      _update(state.copyWith(playerLayoutStyle: style));
 
   /// Imports a full style JSON string (either raw AppearanceSettings or SavedUiStyle wrapper).
   bool importStyleJson(String rawJson) {
@@ -647,39 +959,59 @@ class AppTheme {
 
     final defaultTokens = baseService.tokensFor(mode);
     final surface = appearance.customSurfaceColor ?? defaultTokens.surface;
-    final elevated = appearance.customSurfaceColor != null
-        ? Color.lerp(surface, Colors.white, 0.06)!
-        : defaultTokens.surfaceElevated;
-    final textPrimary =
-        appearance.customTextColor ?? defaultTokens.textPrimary;
-    final textSecondary = appearance.customTextColor != null
-        ? textPrimary.withValues(alpha: 0.65)
-        : defaultTokens.textSecondary;
+    final elevated =
+        appearance.customElevatedColor ??
+        (appearance.customSurfaceColor != null
+            ? Color.lerp(surface, Colors.white, 0.06)!
+            : defaultTokens.surfaceElevated);
+    final textPrimary = appearance.customTextColor ?? defaultTokens.textPrimary;
+    final textSecondary =
+        appearance.customSecondaryTextColor ??
+        (appearance.customTextColor != null
+            ? textPrimary.withValues(alpha: 0.65)
+            : defaultTokens.textSecondary);
 
     final baseTokens = defaultTokens.copyWith(
       canvas: appearance.customCanvasColor ?? defaultTokens.canvas,
       surface: surface,
       surfaceElevated: elevated,
-      surfaceGlass: surface.withValues(alpha: 0.85),
+      surfaceGlass: surface.withValues(alpha: appearance.glassOpacity),
       borderSubtle: appearance.customBorderColor ?? defaultTokens.borderSubtle,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       accent: appearance.accentColor,
       accentSecondary: appearance.secondaryColor,
-      miniPlayerHeight: appearance.compactMiniPlayer ? 52 : 60,
+      miniPlayerHeight: appearance.compactMiniPlayer
+          ? 52
+          : appearance.miniPlayerHeight,
       cardRadius: appearance.cardRadius,
       buttonRadius: appearance.buttonRadius,
       sidebarWidth: appearance.sidebarWidth,
       glowIntensity: appearance.glowIntensity,
+      borderOpacity: appearance.borderOpacity,
       animationScale: appearance.animationScale,
       fftStyle: appearance.fftStyle,
       fftBarCount: appearance.fftBarCount,
+      coverShape: appearance.coverShape,
+      ambientGradient: appearance.ambientGradient,
+      density: appearance.density,
+      fftSensitivity: appearance.fftSensitivity,
+      coverSize: appearance.coverSize,
+      coverBounce: appearance.coverBounce,
+      showPlayerBadges: appearance.showPlayerBadges,
+      showTrackTags: appearance.showTrackTags,
+      glassOpacity: appearance.glassOpacity,
+      backgroundStyle: appearance.backgroundStyle,
+      surfaceStyle: appearance.surfaceStyle,
+      miniPlayerStyle: appearance.miniPlayerStyle,
+      playerLayoutStyle: appearance.playerLayoutStyle,
     );
 
     final customService = DarkUiThemeService(
       darkTokens: mode == AppThemeMode.dark ? baseTokens : DesignTokens.dark,
-      amoledTokens:
-          mode == AppThemeMode.amoled ? baseTokens : DesignTokens.amoled,
+      amoledTokens: mode == AppThemeMode.amoled
+          ? baseTokens
+          : DesignTokens.amoled,
     );
     return customService.buildTheme(mode);
   }

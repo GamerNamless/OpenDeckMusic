@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -53,8 +53,9 @@ class AppVersion implements Comparable<AppVersion> {
   bool operator >(AppVersion other) => compareTo(other) > 0;
 
   @override
-  String toString() =>
-      buildNumber > 0 ? '$major.$minor.$patch+$buildNumber' : '$major.$minor.$patch';
+  String toString() => buildNumber > 0
+      ? '$major.$minor.$patch+$buildNumber'
+      : '$major.$minor.$patch';
 }
 
 enum UpdateStatus { upToDate, updateAvailable, offline, error }
@@ -94,9 +95,9 @@ class UpdateChecker {
 
   static const currentAppVersion = AppVersion(
     major: 1,
-    minor: 5,
-    patch: 1,
-    buildNumber: 16,
+    minor: 6,
+    patch: 0,
+    buildNumber: 22,
   );
 
   final String repositorySlug;
@@ -152,8 +153,7 @@ class UpdateChecker {
       }
 
       final htmlUrlStr = json['html_url'] as String?;
-      final releasePage =
-          htmlUrlStr != null ? Uri.tryParse(htmlUrlStr) : null;
+      final releasePage = htmlUrlStr != null ? Uri.tryParse(htmlUrlStr) : null;
       final notes = json['body'] as String?;
 
       if (latest > currentVersion) {

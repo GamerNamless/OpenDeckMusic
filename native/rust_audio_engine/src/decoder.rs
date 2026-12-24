@@ -246,6 +246,7 @@ pub fn decode_file_window_at(
 mod tests {
     use std::f32::consts::PI;
     use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
     use crate::bpm;
@@ -299,7 +300,21 @@ mod tests {
             beat += 1;
         }
 
-        let tmp = std::env::temp_dir().join("opendeck_symphonia_test_128bpm.wav");
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        // Keep test audio inside Cargo's target directory: some Windows
+        // environments deny Rust test binaries access to the system %TEMP%.
+        let tmp_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp");
+        std::fs::create_dir_all(&tmp_dir).expect("create test temp dir");
+        let tmp = tmp_dir.join(format!(
+            "opendeck_symphonia_test_{}_{}.wav",
+            std::process::id(),
+            nonce
+        ));
         write_test_wav(&tmp, sr, &pcm);
 
         let decoded = decode_file_mono(&tmp, Some(15.0)).expect("decode wav");

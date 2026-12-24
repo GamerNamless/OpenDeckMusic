@@ -231,5 +231,205 @@ void main() {
       );
       expect(playerCalls, 2);
     });
+
+    test('loads user playlists from FEmusic_liked_playlists + FEmusic_library_landing and keeps playlist tracks without album column',
+        () async {
+      final vault = InMemoryTokenVault();
+      await vault.saveSession(
+        'youtube',
+        const AuthSession(
+          accessToken: '',
+          cookies: 'SAPISID=test_sapisid; SID=abc',
+        ),
+      );
+
+      final seenBrowseIds = <String>[];
+      final mockClient = MockClient((request) async {
+        if (request.url.path.endsWith('/browse')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final browseId = body['browseId'] as String? ?? '';
+          seenBrowseIds.add(browseId);
+
+          if (browseId == 'FEmusic_liked_playlists') {
+            return http.Response(
+              jsonEncode({
+                'contents': {
+                  'singleColumnBrowseResultsRenderer': {
+                    'tabs': [
+                      {
+                        'tabRenderer': {
+                          'content': {
+                            'sectionListRenderer': {
+                              'contents': [
+                                {
+                                  'gridRenderer': {
+                                    'items': [
+                                      {
+                                        'musicTwoRowItemRenderer': {
+                                          'title': {
+                                            'runs': [{'text': 'Night Drive'}],
+                                          },
+                                          'navigationEndpoint': {
+                                            'browseEndpoint': {
+                                              'browseId': 'VLPL123456',
+                                            },
+                                          },
+                                          'thumbnailRenderer': {
+                                            'musicThumbnailRenderer': {
+                                              'thumbnail': {
+                                                'thumbnails': [
+                                                  {'url': 'https://img.yt/pl1.jpg'},
+                                                ],
+                                              },
+                                            },
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+
+          if (browseId == 'FEmusic_library_landing') {
+            return http.Response(
+              jsonEncode({
+                'contents': {
+                  'singleColumnBrowseResultsRenderer': {
+                    'tabs': [
+                      {
+                        'tabRenderer': {
+                          'content': {
+                            'sectionListRenderer': {
+                              'contents': [
+                                {
+                                  'musicShelfRenderer': {
+                                    'contents': [
+                                      {
+                                        'musicResponsiveListItemRenderer': {
+                                          'navigationEndpoint': {
+                                            'browseEndpoint': {
+                                              'browseId': 'VLPL999888',
+                                            },
+                                          },
+                                          'flexColumns': [
+                                            {
+                                              'musicResponsiveListItemFlexColumnRenderer': {
+                                                'text': {
+                                                  'runs': [{'text': 'Gym Phonk'}],
+                                                },
+                                              },
+                                            },
+                                          ],
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              }),
+              200,
+            );
+          }
+
+          if (browseId == 'VLPL123456') {
+            return http.Response(
+              jsonEncode({
+                'header': {
+                  'musicDetailHeaderRenderer': {
+                    'title': {
+                      'runs': [{'text': 'Night Drive'}],
+                    },
+                  },
+                },
+                'contents': {
+                  'twoColumnBrowseResultsRenderer': {
+                    'secondaryContents': {
+                      'sectionListRenderer': {
+                        'contents': [
+                          {
+                            'musicPlaylistShelfRenderer': {
+                              'contents': [
+                                {
+                                  'musicResponsiveListItemRenderer': {
+                                    'playlistItemData': {'videoId': 'no_album_vid_1'},
+                                    'flexColumns': [
+                                      {
+                                        'musicResponsiveListItemFlexColumnRenderer': {
+                                          'text': {
+                                            'runs': [{'text': 'Baldini Remix'}],
+                                          },
+                                        },
+                                      },
+                                      {
+                                        'musicResponsiveListItemFlexColumnRenderer': {
+                                          'text': {
+                                            'runs': [{'text': 'THE Music KING'}],
+                                          },
+                                        },
+                                      },
+                                    ],
+                                    'fixedColumns': [
+                                      {
+                                        'musicResponsiveListItemFixedColumnRenderer': {
+                                          'text': {
+                                            'runs': [{'text': '3:15'}],
+                                          },
+                                        },
+                                      },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('{}', 200);
+      });
+
+      final source = YouTubeMusicSource(
+        httpClient: mockClient,
+        tokenVault: vault,
+        filterAdsEnabled: true,
+      );
+
+      final playlists = await source.getUserPlaylists();
+      expect(seenBrowseIds, containsAll(['FEmusic_liked_playlists', 'FEmusic_library_landing']));
+      expect(playlists.map((p) => p.id), containsAll(['VLPL123456', 'VLPL999888']));
+      expect(playlists.map((p) => p.name), containsAll(['Night Drive', 'Gym Phonk']));
+
+      final pl = await source.getPlaylist('VLPL123456');
+      expect(pl.name, 'Night Drive');
+      expect(pl.tracks.length, 1);
+      expect(pl.tracks.first.sourceId, 'no_album_vid_1');
+      expect(pl.tracks.first.title, 'Baldini Remix');
+      expect(pl.tracks.first.artist, 'THE Music KING');
+    });
   });
 }

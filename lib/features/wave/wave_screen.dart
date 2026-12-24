@@ -54,39 +54,14 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
     final feed = ref.watch(waveFeedControllerProvider);
     final feedNotifier = ref.read(waveFeedControllerProvider.notifier);
     final playerState = ref.watch(playerControllerProvider);
     final playerNotifier = ref.read(playerControllerProvider.notifier);
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Моя волна'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: FilledButton.tonalIcon(
-              key: const Key('wave-play-btn'),
-              onPressed: feed.isLoading ? null : feedNotifier.playWave,
-              icon: const Icon(Icons.play_arrow_rounded, size: 18),
-              label: const Text('Играть'),
-            ),
-          ),
-          IconButton(
-            key: const Key('wave-appbar-refresh'),
-            tooltip: 'Обновить треки',
-            onPressed: feed.isLoading ? null : feedNotifier.refreshFeed,
-            icon: feed.isLoading
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh_rounded),
-          ),
-        ],
-      ),
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(title: const Text('Моя волна')),
       body: CustomScrollView(
         controller: _scrollController,
         slivers: [
@@ -96,6 +71,15 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (!feed.isSearchActive) ...[
+                    _WaveHero(
+                      trackCount: feed.waveTracks.length,
+                      isLoading: feed.isLoading,
+                      onPlay: feedNotifier.playWave,
+                      onRefresh: feedNotifier.refreshFeed,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   // Multi-source search bar right at the top
                   TextField(
                     key: const Key('wave-search-field'),
@@ -131,15 +115,9 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                           ),
                         ],
                       ),
-                      filled: true,
-                      fillColor: tokens.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: tokens.borderSubtle),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: tokens.borderSubtle),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 13,
                       ),
                     ),
                     onChanged: (_) => setState(() {}),
@@ -150,15 +128,13 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                     const SizedBox(height: 14),
                     Card(
                       key: const Key('wave-error-banner'),
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.error.withValues(alpha: 0.12),
+                      color: Theme.of(context).colorScheme.error
+                          .withValues(alpha: 0.12),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                         side: BorderSide(
-                          color: Theme.of(
-                            context,
-                          ).colorScheme.error.withValues(alpha: 0.4),
+                          color: Theme.of(context).colorScheme.error
+                              .withValues(alpha: 0.4),
                         ),
                       ),
                       child: Padding(
@@ -242,44 +218,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                       ],
                     )
                   else
-                    Wrap(
-                      key: const Key('wave-tab-selector'),
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ChoiceChip(
-                          key: const Key('wave-tab-wave'),
-                          avatar: const Icon(Icons.waves_rounded, size: 16),
-                          label: Text('Волна (${feed.waveTracks.length})'),
-                          selected: feed.activeTab == WaveFeedTab.wave,
-                          onSelected: (_) =>
-                              feedNotifier.setTab(WaveFeedTab.wave),
-                        ),
-                        ChoiceChip(
-                          key: const Key('wave-tab-liked'),
-                          avatar: const Icon(Icons.favorite_rounded, size: 16),
-                          label: Text(
-                            feed.isLoadingLiked
-                                ? 'Любимые (${feed.likedTracks.length}…)'
-                                : 'Любимые (${feed.likedTracks.length})',
-                          ),
-                          selected: feed.activeTab == WaveFeedTab.liked,
-                          onSelected: (_) =>
-                              feedNotifier.setTab(WaveFeedTab.liked),
-                        ),
-                        ChoiceChip(
-                          key: const Key('wave-tab-playlists'),
-                          avatar: const Icon(
-                            Icons.playlist_play_rounded,
-                            size: 16,
-                          ),
-                          label: Text('Плейлисты (${feed.playlists.length})'),
-                          selected: feed.activeTab == WaveFeedTab.playlists,
-                          onSelected: (_) =>
-                              feedNotifier.setTab(WaveFeedTab.playlists),
-                        ),
-                      ],
-                    ),
+                    _WaveTabs(feed: feed, onSelected: feedNotifier.setTab),
 
                   if (!feed.isSearchActive &&
                       feed.activeTab == WaveFeedTab.liked &&
@@ -408,8 +347,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
               child: _EmptyFeedCard(
                 icon: Icons.search_off_rounded,
                 title: 'Ничего не найдено',
-                subtitle:
-                    'Попробуйте другой запрос или проверьте подключение сервисов в Настройках.',
+                subtitle: 'Попробуйте другой запрос или проверьте подключение сервисов в Настройках.',
               ),
             ),
           ),
@@ -490,7 +428,9 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Icon(Icons.add_rounded),
                         label: const Text('Загрузить ещё треков волны'),
@@ -594,9 +534,9 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
           onDownload: feedNotifier.downloadTrack,
           onRemoveFromPlaylist: feed.selectedPlaylist!.source == 'custom'
               ? (track) => feedNotifier.removeTrackFromPlaylist(
-                    feed.selectedPlaylist!,
-                    track,
-                  )
+                  feed.selectedPlaylist!,
+                  track,
+                )
               : null,
         ),
       ];
@@ -610,8 +550,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
             child: _EmptyFeedCard(
               icon: Icons.playlist_play_rounded,
               title: 'Плейлисты не найдены',
-              subtitle:
-                  'Создайте свой плейлист выше или подключите Яндекс.Музыку, Spotify / YouTube Music.',
+              subtitle: 'Создайте свой плейлист выше или подключите Яндекс.Музыку, Spotify / YouTube Music.',
               actionLabel: 'Создать плейлист',
               onAction: () => showCreatePlaylistDialog(context, ref),
             ),
@@ -702,7 +641,8 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
               onTap: () => onTapTrack(index),
               onToggleLike: () => onToggleLike(track),
               onDownload: () => onDownload(track),
-              onAddToPlaylist: () => showAddToPlaylistSheet(context, ref, track),
+              onAddToPlaylist: () =>
+                  showAddToPlaylistSheet(context, ref, track),
               onRemoveFromPlaylist: onRemoveFromPlaylist != null
                   ? () => onRemoveFromPlaylist(track)
                   : null,
@@ -1001,6 +941,315 @@ class _EmptyFeedCard extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WaveHero extends StatelessWidget {
+  const _WaveHero({
+    required this.trackCount,
+    required this.isLoading,
+    required this.onPlay,
+    required this.onRefresh,
+  });
+
+  final int trackCount;
+  final bool isLoading;
+  final VoidCallback onPlay;
+  final VoidCallback onRefresh;
+
+  static String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 5) return 'Доброй ночи';
+    if (hour < 12) return 'Доброе утро';
+    if (hour < 18) return 'Добрый день';
+    return 'Добрый вечер';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final accent = tokens.accent;
+    return Container(
+      key: const Key('wave-hero-card'),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            accent.withValues(alpha: 0.24),
+            tokens.accentSecondary.withValues(alpha: 0.10),
+            tokens.surfaceGlass,
+          ],
+          stops: const [0.0, 0.48, 1.0],
+        ),
+        borderRadius: BorderRadius.circular(tokens.cardRadius + 9),
+        border: Border.all(color: accent.withValues(alpha: 0.34)),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(
+              alpha: (0.10 * tokens.glowIntensity).clamp(0.0, 0.2),
+            ),
+            blurRadius: 36,
+            offset: const Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            right: -24,
+            top: -42,
+            child: Icon(
+              Icons.waves_rounded,
+              size: 156,
+              color: accent.withValues(alpha: 0.075),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
+            child: Wrap(
+              spacing: 18,
+              runSpacing: 12,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ПЕРСОНАЛЬНЫЙ ПОТОК',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: accent,
+                              fontSize: 9.5,
+                              letterSpacing: 1.35,
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        _greeting(),
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              fontSize: 25,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.7,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        trackCount > 0
+                            ? 'В твоей волне $trackCount треков. Нажми «Играть» — продолжим в том же настроении.'
+                            : 'Один поток из всех подключённых сервисов — без рекламы и лишних переключений.',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(fontSize: 12, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('wave-play-btn'),
+                      onPressed: isLoading ? null : onPlay,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: accent,
+                        foregroundColor: const Color(0xFF101114),
+                        elevation: 2,
+                        shadowColor: accent.withValues(alpha: 0.5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 13,
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: const Text('Играть'),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      key: const Key('wave-appbar-refresh'),
+                      tooltip: 'Обновить треки',
+                      onPressed: isLoading ? null : onRefresh,
+                      style: IconButton.styleFrom(
+                        backgroundColor: tokens.surfaceElevated.withValues(
+                          alpha: 0.78,
+                        ),
+                        foregroundColor: tokens.textPrimary,
+                      ),
+                      icon: isLoading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 20),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WaveTabs extends StatelessWidget {
+  const _WaveTabs({required this.feed, required this.onSelected});
+
+  final WaveFeedState feed;
+  final ValueChanged<WaveFeedTab> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Container(
+      key: const Key('wave-tab-selector'),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: tokens.surfaceGlass,
+        borderRadius: BorderRadius.circular(tokens.buttonRadius + 8),
+        border: Border.all(
+          color: tokens.borderSubtle.withValues(
+            alpha: tokens.borderOpacity.clamp(0.0, 1.0),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _WaveTabButton(
+              key: const Key('wave-tab-wave'),
+              icon: Icons.waves_rounded,
+              label: 'Волна',
+              count: '${feed.waveTracks.length}',
+              selected: feed.activeTab == WaveFeedTab.wave,
+              onTap: () => onSelected(WaveFeedTab.wave),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _WaveTabButton(
+              key: const Key('wave-tab-liked'),
+              icon: Icons.favorite_rounded,
+              label: 'Любимые',
+              count: feed.isLoadingLiked
+                  ? '${feed.likedTracks.length}…'
+                  : '${feed.likedTracks.length}',
+              selected: feed.activeTab == WaveFeedTab.liked,
+              onTap: () => onSelected(WaveFeedTab.liked),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: _WaveTabButton(
+              key: const Key('wave-tab-playlists'),
+              icon: Icons.playlist_play_rounded,
+              label: 'Плейлисты',
+              count: '${feed.playlists.length}',
+              selected: feed.activeTab == WaveFeedTab.playlists,
+              onTap: () => onSelected(WaveFeedTab.playlists),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _WaveTabButton extends StatelessWidget {
+  const _WaveTabButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final String count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(tokens.buttonRadius + 5),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: Duration(
+            milliseconds: (180 * tokens.animationScale).round().clamp(0, 320),
+          ),
+          curve: Curves.easeOutCubic,
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? tokens.accent.withValues(alpha: 0.18)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(tokens.buttonRadius + 5),
+            border: Border.all(
+              color: selected
+                  ? tokens.accent.withValues(alpha: 0.4)
+                  : Colors.transparent,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: selected ? tokens.accent : tokens.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? tokens.textPrimary : tokens.textSecondary,
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? tokens.accent.withValues(alpha: 0.22)
+                      : tokens.surfaceElevated.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  count,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    height: 1.3,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? tokens.accent : tokens.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -171,38 +171,46 @@ class _AuthServiceCard extends ConsumerWidget {
   Future<void> _handleConnect(BuildContext context, WidgetRef ref) async {
     final presenter = ref.read(authPresenterFactoryProvider)(context);
 
-    // For real Spotify PKCE flow on desktop/mobile: ensure a valid Spotify
-    // Developer Client ID is configured before launching Spotify OAuth.
+    // Free-friendly Spotify connect dialog (NO Premium required!):
+    // supports Public Playlist URLs (zero login), Free `sp_dc` cookie, or PKCE Client ID.
     if (service.sourceId == SpotifyMusicSource.sourceKey &&
         presenter is PlatformAuthPresenter) {
-      final kernel = await ref.read(kernelProvider.future);
-      final source = MusicSourceCatalog(kernel.context).findById('spotify');
-      if (source is SpotifyMusicSource && !source.hasCustomClientId) {
-        if (!context.mounted) return;
-        final setup = await _showSpotifySetupDialog(context);
-        if (setup == null || !context.mounted) return;
-        if (setup.manualToken != null && setup.manualToken!.isNotEmpty) {
-          await ref
-              .read(authControllerProvider.notifier)
-              .connect(
-                service.sourceId,
-                _DirectTokenAuthPresenter(setup.manualToken!),
-              );
-          return;
-        }
-        if (setup.clientId != null && setup.clientId!.isNotEmpty) {
-          final vault = ref.read(tokenVaultProvider);
-          await vault.saveSession(
-            SpotifyMusicSource.clientIdVaultKey,
-            AuthSession(accessToken: setup.clientId!),
-          );
-          await ref
-              .read(kernelProvider.notifier)
-              .updatePluginConfig(
-                SpotifyMusicSourcePlugin.pluginId,
-                {'clientId': setup.clientId!},
-              );
-        }
+      if (!context.mounted) return;
+      final setup = await showDialog<_SpotifyConnectChoice?>(
+        context: context,
+        builder: (_) => const _SpotifyFreeConnectDialog(),
+      );
+      if (setup == null || !context.mounted) return;
+      if (setup.cookies != null && setup.cookies!.isNotEmpty) {
+        await ref
+            .read(authControllerProvider.notifier)
+            .connect(
+              service.sourceId,
+              _DirectCookieAuthPresenter(setup.cookies!),
+            );
+        return;
+      }
+      if (setup.manualToken != null && setup.manualToken!.isNotEmpty) {
+        await ref
+            .read(authControllerProvider.notifier)
+            .connect(
+              service.sourceId,
+              _DirectTokenAuthPresenter(setup.manualToken!),
+            );
+        return;
+      }
+      if (setup.clientId != null && setup.clientId!.isNotEmpty) {
+        final vault = ref.read(tokenVaultProvider);
+        await vault.saveSession(
+          SpotifyMusicSource.clientIdVaultKey,
+          AuthSession(accessToken: setup.clientId!),
+        );
+        await ref
+            .read(kernelProvider.notifier)
+            .updatePluginConfig(
+              SpotifyMusicSourcePlugin.pluginId,
+              {'clientId': setup.clientId!},
+            );
       }
     }
 
@@ -210,134 +218,6 @@ class _AuthServiceCard extends ConsumerWidget {
     await ref
         .read(authControllerProvider.notifier)
         .connect(service.sourceId, presenter);
-  }
-
-  Future<({String? clientId, String? manualToken})?> _showSpotifySetupDialog(
-    BuildContext context,
-  ) async {
-    final clientCtrl = TextEditingController();
-    final tokenCtrl = TextEditingController();
-    var useManualToken = false;
-    try {
-      return await showDialog<({String? clientId, String? manualToken})?>(
-        context: context,
-        builder: (dialogCtx) => StatefulBuilder(
-          builder: (ctx, setDialogState) => AlertDialog(
-            title: const Text('Настройка Spotify PKCE'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Spotify требует Client ID вашего приложения (бесплатно в Spotify Developer Dashboard, без client_secret):',
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    '1. Откройте developer.spotify.com/dashboard → Create App.\n'
-                    '2. В Redirect URIs добавьте точно эту ссылку:',
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: SelectableText(
-                          SpotifyMusicSource.defaultCallbackUri,
-                          style: TextStyle(
-                            fontFamily: 'Consolas',
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Скопировать Redirect URI',
-                        onPressed: () {
-                          Clipboard.setData(
-                            const ClipboardData(
-                              text: SpotifyMusicSource.defaultCallbackUri,
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.copy_rounded, size: 18),
-                      ),
-                    ],
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => launchUrl(
-                        Uri.parse('https://developer.spotify.com/dashboard'),
-                        mode: LaunchMode.externalApplication,
-                      ),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                      label: const Text('Открыть Spotify Dashboard'),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (!useManualToken)
-                    TextField(
-                      controller: clientCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Spotify Client ID (32 символа)',
-                        border: OutlineInputBorder(),
-                      ),
-                    )
-                  else
-                    TextField(
-                      controller: tokenCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Spotify Bearer access_token',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  TextButton(
-                    onPressed: () => setDialogState(
-                      () => useManualToken = !useManualToken,
-                    ),
-                    child: Text(
-                      useManualToken
-                          ? 'Использовать Client ID (PKCE)'
-                          : 'Или вставить готовый Bearer-токен вручную',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(null),
-                child: const Text('Отмена'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (useManualToken) {
-                    final tok = tokenCtrl.text.trim();
-                    if (tok.isEmpty) return;
-                    Navigator.of(dialogCtx).pop((
-                      clientId: null,
-                      manualToken: tok,
-                    ));
-                  } else {
-                    final cid = clientCtrl.text.trim();
-                    if (cid.isEmpty) return;
-                    Navigator.of(dialogCtx).pop((
-                      clientId: cid,
-                      manualToken: null,
-                    ));
-                  }
-                },
-                child: const Text('Продолжить'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      clientCtrl.dispose();
-      tokenCtrl.dispose();
-    }
   }
 
   static String _capabilityLabel(PluginCapability capability) =>
@@ -351,6 +231,209 @@ class _AuthServiceCard extends ConsumerWidget {
         PluginCapability.remoteControl => 'Connect',
         PluginCapability.localFiles => 'Локально',
       };
+}
+
+class _SpotifyConnectChoice {
+  const _SpotifyConnectChoice({
+    this.cookies,
+    this.clientId,
+    this.manualToken,
+  });
+
+  final String? cookies;
+  final String? clientId;
+  final String? manualToken;
+}
+
+class _SpotifyFreeConnectDialog extends StatefulWidget {
+  const _SpotifyFreeConnectDialog();
+
+  @override
+  State<_SpotifyFreeConnectDialog> createState() =>
+      _SpotifyFreeConnectDialogState();
+}
+
+class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
+  int _mode = 0; // 0 = Public Links (no login/no Premium), 1 = Free sp_dc cookie, 2 = PKCE/Token
+  final TextEditingController _linksCtrl = TextEditingController();
+  final TextEditingController _cookieCtrl = TextEditingController();
+  final TextEditingController _clientCtrl = TextEditingController();
+  final TextEditingController _tokenCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _linksCtrl.dispose();
+    _cookieCtrl.dispose();
+    _clientCtrl.dispose();
+    _tokenCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Подключение Spotify (без Premium)'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Публичные ссылки'),
+                    selected: _mode == 0,
+                    onSelected: (_) => setState(() => _mode = 0),
+                  ),
+                  ChoiceChip(
+                    label: const Text('Free cookie (sp_dc)'),
+                    selected: _mode == 1,
+                    onSelected: (_) => setState(() => _mode = 1),
+                  ),
+                  ChoiceChip(
+                    label: const Text('PKCE / Токен'),
+                    selected: _mode == 2,
+                    onSelected: (_) => setState(() => _mode = 2),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_mode == 0) ...[
+                const Text(
+                  'Работает БЕЗ Premium и БЕЗ аккаунта разработчика!\n'
+                  'Вставьте одну или несколько ссылок на открытые плейлисты или альбомы Spotify — '
+                  'треки подгрузятся напрямую, а полная аудиодорожка автоматически найдётся через Яндекс / YouTube Music.',
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _linksCtrl,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    labelText: 'Ссылки на плейлисты/альбомы Spotify',
+                    hintText: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ] else if (_mode == 1) ...[
+                const Text(
+                  'Для БЕСПЛАТНОГО аккаунта Spotify (без Developer Dashboard и без Premium):\n'
+                  '1. Откройте open.spotify.com и войдите в обычный бесплатный аккаунт.\n'
+                  '2. Нажмите F12 → Application → Cookies → open.spotify.com → скопируйте значение sp_dc.\n'
+                  '3. Вставьте значение sp_dc ниже.',
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => launchUrl(
+                      Uri.parse('https://open.spotify.com/'),
+                      mode: LaunchMode.externalApplication,
+                    ),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Открыть open.spotify.com'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _cookieCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Cookie sp_dc (значение или строка Cookie)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ] else ...[
+                const Text(
+                  'Для владельцев Spotify Developer App (OAuth PKCE) или готового Bearer-токена:',
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: SelectableText(
+                        SpotifyMusicSource.defaultCallbackUri,
+                        style: TextStyle(fontFamily: 'Consolas', fontSize: 11.5),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Скопировать Redirect URI',
+                      onPressed: () => Clipboard.setData(
+                        const ClipboardData(
+                          text: SpotifyMusicSource.defaultCallbackUri,
+                        ),
+                      ),
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _clientCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Spotify Client ID (необязательно если есть токен)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _tokenCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Или готовый Bearer access_token',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_mode == 0) {
+              final raw = _linksCtrl.text.trim();
+              if (raw.isEmpty) return;
+              Navigator.of(context).pop(
+                _SpotifyConnectChoice(cookies: 'public_links:$raw'),
+              );
+            } else if (_mode == 1) {
+              final raw = _cookieCtrl.text.trim();
+              if (raw.isEmpty) return;
+              Navigator.of(context).pop(_SpotifyConnectChoice(cookies: raw));
+            } else {
+              final tok = _tokenCtrl.text.trim();
+              final cid = _clientCtrl.text.trim();
+              if (tok.isNotEmpty) {
+                Navigator.of(context).pop(
+                  _SpotifyConnectChoice(manualToken: tok),
+                );
+              } else if (cid.isNotEmpty) {
+                Navigator.of(context).pop(_SpotifyConnectChoice(clientId: cid));
+              }
+            }
+          },
+          child: const Text('Подключить'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DirectCookieAuthPresenter implements AuthPresenter {
+  const _DirectCookieAuthPresenter(this.cookies);
+  final String cookies;
+
+  @override
+  Future<AuthResult?> presentAuth(AuthRequest request) async =>
+      AuthResult(cookies: cookies);
 }
 
 class _DirectTokenAuthPresenter implements AuthPresenter {

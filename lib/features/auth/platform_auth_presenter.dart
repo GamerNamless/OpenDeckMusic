@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import 'loopback_oauth_server.dart';
+import 'webview_cookie_bridge.dart';
 
 /// Platform-adaptive [AuthPresenter]:
 /// - Android / iOS: embedded [WebViewWidget] intercepting redirect URI / cookies.
@@ -209,6 +211,7 @@ class _MobileOAuthWebViewPage extends StatefulWidget {
 class _MobileOAuthWebViewPageState extends State<_MobileOAuthWebViewPage> {
   late final WebViewController _controller;
   bool _completed = false;
+  bool _capturingCookies = false;
 
   @override
   void initState() {
@@ -218,21 +221,22 @@ class _MobileOAuthWebViewPageState extends State<_MobileOAuthWebViewPage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: (nav) {
-            if (_matchesRedirect(nav.url)) {
+            // For cookie-capture auth the redirect prefix is the site root
+            // (music.youtube.com/), so intercepting it would close the login
+            // page immediately. Let the user finish login and read cookies
+            // when a real authenticated page is loaded.
+            if (!widget.request.captureCookies && _matchesRedirect(nav.url)) {
               _completeWithUri(Uri.parse(nav.url));
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
           },
           onPageFinished: (url) async {
-            if (widget.request.captureCookies && _matchesRedirect(url)) {
-              final raw = await _controller.runJavaScriptReturningResult(
-                'document.cookie',
-              );
-              final cookies = raw.toString().replaceAll('"', '').trim();
-              if (cookies.isNotEmpty && cookies.contains('SAPISID')) {
-                _complete(AuthResult(cookies: cookies));
-              }
+            if (!mounted || _completed) return;
+            if (widget.request.captureCookies) {
+              await _captureSiteCookies(url);
+            } else if (_matchesRedirect(url)) {
+              _completeWithUri(Uri.parse(url));
             }
           },
         ),
@@ -243,7 +247,100 @@ class _MobileOAuthWebViewPageState extends State<_MobileOAuthWebViewPage> {
   bool _matchesRedirect(String url) =>
       url.startsWith(widget.request.redirectUriPrefix);
 
+  Future<void> _captureSiteCookies(String url) async {
+    if (_capturingCookies || _completed) return;
+    _capturingCookies = true;
+    try {
+      var cookies = await WebViewCookieBridge.readCookies(url);
+      if (!WebViewCookieBridge.hasSapisidCookie(cookies)) {
+        // iOS and other platforms without the native bridge: best-effort
+        // fallback for cookies that Google exposes to JavaScript.
+        try {
+          final raw = await _controller.runJavaScriptReturningResult(
+            'document.cookie',
+          );
+          final jsCookies = _decodeJsStringResult(raw);
+          if (WebViewCookieBridge.hasSapisidCookie(jsCookies)) {
+            cookies = jsCookies;
+          }
+        } catch (_) {}
+      }
+      if (mounted &&
+          !_completed &&
+          WebViewCookieBridge.hasSapisidCookie(cookies)) {
+        _complete(AuthResult(cookies: cookies));
+      }
+    } finally {
+      _capturingCookies = false;
+    }
+  }
+
+  static String _decodeJsStringResult(Object? raw) {
+    if (raw is! String) return raw?.toString().trim() ?? '';
+    final trimmed = raw.trim();
+    if (trimmed.length >= 2 &&
+        trimmed.startsWith('"') &&
+        trimmed.endsWith('"')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is String) return decoded.trim();
+      } catch (_) {}
+    }
+    return trimmed;
+  }
+
   void _completeWithUri(Uri uri) => _complete(AuthResult(callbackUri: uri));
+
+  Future<void> _enterCredentialManually() async {
+    if (_completed) return;
+    final controller = TextEditingController();
+    final captureCookies = widget.request.captureCookies;
+    final submitted = await showDialog<String?>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(
+          captureCookies ? 'Cookie для YouTube Music' : 'Вход вручную',
+        ),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          maxLines: 1,
+          decoration: InputDecoration(
+            labelText: captureCookies
+                ? 'Строка Cookie с SAPISID=...'
+                : 'URL с токеном или сам токен',
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(null),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(controller.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || submitted == null || submitted.isEmpty) return;
+
+    if (captureCookies) {
+      _complete(AuthResult(cookies: submitted));
+      return;
+    }
+    final uri = Uri.tryParse(submitted);
+    if (uri != null && uri.hasScheme) {
+      _complete(AuthResult(callbackUri: uri));
+    } else {
+      _complete(AuthResult(manualToken: submitted));
+    }
+  }
 
   void _complete(AuthResult result) {
     if (_completed || !mounted) return;
@@ -256,6 +353,21 @@ class _MobileOAuthWebViewPageState extends State<_MobileOAuthWebViewPage> {
     return Scaffold(
       appBar: AppBar(title: Text('Вход: ${widget.request.sourceId}')),
       body: WebViewWidget(controller: _controller),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: OutlinedButton.icon(
+            key: const Key('auth-webview-manual-btn'),
+            onPressed: _enterCredentialManually,
+            icon: const Icon(Icons.keyboard_alt_outlined),
+            label: Text(
+              widget.request.captureCookies
+                  ? 'Вставить Cookie вручную'
+                  : 'Ввести токен вручную',
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

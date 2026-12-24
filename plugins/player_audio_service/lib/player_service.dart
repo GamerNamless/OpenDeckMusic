@@ -12,6 +12,10 @@ enum PlaybackStatus {
   error,
 }
 
+/// Cross-platform repeat mode used to mirror playback state into the Android
+/// media notification / lock-screen controls.
+enum MediaControlRepeatMode { off, all, one }
+
 class PlayerSnapshot {
   const PlayerSnapshot({
     this.status = PlaybackStatus.idle,
@@ -71,6 +75,15 @@ abstract interface class PlayerService {
   void setSkipCallbacks({
     Future<void> Function()? onSkipNext,
     Future<void> Function()? onSkipPrevious,
+    Future<void> Function()? onToggleShuffle,
+    Future<void> Function()? onCycleRepeat,
+  });
+
+  /// Keeps notification/lock-screen shuffle and repeat indicators in sync with
+  /// the player UI. Desktop implementations may ignore this.
+  void syncMediaControlModes({
+    required bool shuffleEnabled,
+    required MediaControlRepeatMode repeatMode,
   });
 
   Future<void> playTrack(Track track, PlaybackSource source);
@@ -96,10 +109,14 @@ class FakePlayerService implements PlayerService {
 
   Future<void> Function()? _onSkipNext;
   Future<void> Function()? _onSkipPrevious;
+  Future<void> Function()? _onToggleShuffle;
+  Future<void> Function()? _onCycleRepeat;
 
   final List<PlaybackSource> playedSources = <PlaybackSource>[];
 
   bool get isDisposed => _disposed;
+  bool notificationShuffleEnabled = false;
+  MediaControlRepeatMode notificationRepeatMode = MediaControlRepeatMode.off;
 
   @override
   Duration get currentPosition => _state.position;
@@ -120,13 +137,28 @@ class FakePlayerService implements PlayerService {
   void setSkipCallbacks({
     Future<void> Function()? onSkipNext,
     Future<void> Function()? onSkipPrevious,
+    Future<void> Function()? onToggleShuffle,
+    Future<void> Function()? onCycleRepeat,
   }) {
     _onSkipNext = onSkipNext;
     _onSkipPrevious = onSkipPrevious;
+    _onToggleShuffle = onToggleShuffle;
+    _onCycleRepeat = onCycleRepeat;
+  }
+
+  @override
+  void syncMediaControlModes({
+    required bool shuffleEnabled,
+    required MediaControlRepeatMode repeatMode,
+  }) {
+    notificationShuffleEnabled = shuffleEnabled;
+    notificationRepeatMode = repeatMode;
   }
 
   Future<void> triggerMediaSkipNext() async => _onSkipNext?.call();
   Future<void> triggerMediaSkipPrevious() async => _onSkipPrevious?.call();
+  Future<void> triggerNotificationShuffle() async => _onToggleShuffle?.call();
+  Future<void> triggerNotificationCycleRepeat() async => _onCycleRepeat?.call();
 
   void emitPosition(Duration position) {
     _emit(_state.copyWith(position: position));
@@ -139,6 +171,10 @@ class FakePlayerService implements PlayerService {
         position: _state.duration,
       ),
     );
+  }
+
+  void simulateError(String message) {
+    _emit(_state.copyWith(status: PlaybackStatus.error, errorMessage: message));
   }
 
   @override

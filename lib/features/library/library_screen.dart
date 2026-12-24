@@ -10,26 +10,107 @@ import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
 import 'library_controller.dart';
 
-class LibraryScreen extends ConsumerWidget {
+class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  int _activeFilterCount(LibraryFilterState f) {
+    var count = 0;
+    if (f.offlineOnly) count++;
+    if (f.likedOnly) count++;
+    if (f.selectedSource != null) count++;
+    if (f.selectedTag != null) count++;
+    if (f.bpmFilterEnabled) count++;
+    return count;
+  }
+
+  void _openFiltersMenu(
+    BuildContext context, {
+    required int offlineCount,
+    required int totalTracks,
+    required int artistsCount,
+  }) {
+    final isDesktop = MediaQuery.sizeOf(context).width >= 760;
+    if (isDesktop) {
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          backgroundColor: context.tokens.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(context.tokens.cardRadius + 4),
+            side: BorderSide(color: context.tokens.borderSubtle),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 620),
+            child: _LibraryFiltersMenuContent(
+              offlineCount: offlineCount,
+              totalTracks: totalTracks,
+              artistsCount: artistsCount,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: context.tokens.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.72,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        builder: (_, scrollController) => _LibraryFiltersMenuContent(
+          offlineCount: offlineCount,
+          totalTracks: totalTracks,
+          artistsCount: artistsCount,
+          scrollController: scrollController,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.tokens;
     final filter = ref.watch(libraryFilterProvider);
     final filterNotifier = ref.read(libraryFilterProvider.notifier);
     final tracksAsync = ref.watch(libraryTracksProvider);
     final allTracks = ref.watch(libraryAllTracksProvider).value ?? const <Track>[];
-    final tagCounts = ref.watch(libraryTagCountsProvider);
 
     final offlineCount = allTracks
         .where((t) => t.localPath != null && File(t.localPath!).existsSync())
         .length;
     final artistsCount = allTracks.map((t) => t.artist).toSet().length;
+    final activeCount = _activeFilterCount(filter);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Медиатека'),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Медиатека'),
+            if (allTracks.isNotEmpty)
+              Text(
+                'Треков: ${allTracks.length} • Артистов: $artistsCount • Оффлайн: $offlineCount',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 11,
+                  color: tokens.textSecondary,
+                ),
+              ),
+          ],
+        ),
         actions: [
           PopupMenuButton<LibrarySortMode>(
             key: const Key('library-sort-menu'),
@@ -78,197 +159,128 @@ class LibraryScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
+          // Compact single-row Search + 3-lines Filters menu button (never blocks scrolling!)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+            child: Row(
               children: [
-                // Search across title, artist, album, tags, year, label
-                TextField(
-                  key: const Key('library-search-field'),
-                  onChanged: filterNotifier.setQuery,
-                  decoration: InputDecoration(
-                    hintText: 'Поиск по трекам, артистам, тегам, году, лейблу…',
-                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                    filled: true,
-                    fillColor: tokens.surface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
+                Expanded(
+                  child: TextField(
+                    key: const Key('library-search-field'),
+                    onChanged: filterNotifier.setQuery,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: 'Поиск по трекам, артистам, тегам, году…',
+                      prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      filled: true,
+                      fillColor: tokens.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: tokens.borderSubtle),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: tokens.borderSubtle),
+                      ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 8),
-
-                // Quick Stats + Source / Offline / Liked filter strip
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      FilterChip(
-                        key: const Key('library-filter-offline'),
-                        avatar: const Icon(Icons.offline_pin_outlined, size: 15),
-                        label: Text('Оффлайн ($offlineCount)'),
-                        selected: filter.offlineOnly,
-                        onSelected: filterNotifier.setOfflineOnly,
-                      ),
-                      const SizedBox(width: 6),
-                      FilterChip(
-                        key: const Key('library-filter-liked'),
-                        avatar: const Icon(Icons.favorite_outline_rounded, size: 15),
-                        label: const Text('Любимые'),
-                        selected: filter.likedOnly,
-                        onSelected: filterNotifier.setLikedOnly,
-                      ),
-                      const SizedBox(width: 8),
-                      for (final src in const [
-                        (null, 'Все источники'),
-                        ('yandex', 'Яндекс'),
-                        ('spotify', 'Spotify'),
-                        ('youtube', 'YouTube'),
-                        ('local', 'Локальные'),
-                      ]) ...[
-                        ChoiceChip(
-                          key: Key('library-src-${src.$1 ?? 'all'}'),
-                          label: Text(src.$2),
-                          selected: filter.selectedSource == src.$1,
-                          onSelected: (_) => filterNotifier.setSource(src.$1),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                    ],
+                const SizedBox(width: 8),
+                FilledButton.tonalIcon(
+                  key: const Key('library-filters-menu-btn'),
+                  onPressed: () => _openFiltersMenu(
+                    context,
+                    offlineCount: offlineCount,
+                    totalTracks: allTracks.length,
+                    artistsCount: artistsCount,
                   ),
-                ),
-
-                // Dynamic collected Tag Cloud
-                if (tagCounts.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 32,
-                    child: ListView.separated(
-                      key: const Key('library-tag-cloud'),
-                      scrollDirection: Axis.horizontal,
-                      itemCount: tagCounts.length.clamp(0, 24),
-                      separatorBuilder: (_, _) => const SizedBox(width: 6),
-                      itemBuilder: (context, idx) {
-                        final entry = tagCounts[idx];
-                        final selected = filter.selectedTag == entry.key;
-                        return ChoiceChip(
-                          key: Key('library-tag-${entry.key}'),
-                          visualDensity: VisualDensity.compact,
-                          label: Text('#${entry.key} (${entry.value})'),
-                          selected: selected,
-                          onSelected: (_) => filterNotifier.setTag(
-                            selected ? null : entry.key,
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-
-                const SizedBox(height: 8),
-
-                // BPM Filter card + mood presets
-                Card(
-                  child: Padding(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: activeCount > 0
+                        ? tokens.accent.withValues(alpha: 0.22)
+                        : tokens.surfaceElevated,
+                    foregroundColor: activeCount > 0
+                        ? tokens.accent
+                        : tokens.textPrimary,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 6,
+                      vertical: 12,
                     ),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.speed_rounded,
-                              size: 18,
-                              color: tokens.accent,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                filter.bpmFilterEnabled
-                                    ? 'Фильтр BPM: ${filter.minBpm.round()}–${filter.maxBpm.round()}'
-                                    : 'Фильтр по BPM • Треков: ${allTracks.length} • Артистов: $artistsCount',
-                                key: const Key('library-bpm-label'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(fontSize: 13),
-                              ),
-                            ),
-                            Switch(
-                              key: const Key('library-bpm-switch'),
-                              value: filter.bpmFilterEnabled,
-                              onChanged: filterNotifier.toggleBpmFilter,
-                            ),
-                          ],
-                        ),
-                        SmoothExpand(
-                          visible: filter.bpmFilterEnabled,
-                          child: filter.bpmFilterEnabled
-                              ? Column(
-                                  children: [
-                                    RangeSlider(
-                                      key: const Key('library-bpm-slider'),
-                                      min: 60,
-                                      max: 200,
-                                      divisions: 28,
-                                      values: RangeValues(
-                                        filter.minBpm,
-                                        filter.maxBpm,
-                                      ),
-                                      labels: RangeLabels(
-                                        '${filter.minBpm.round()}',
-                                        '${filter.maxBpm.round()}',
-                                      ),
-                                      onChanged: (values) {
-                                        filterNotifier.setBpmRange(
-                                          values.start,
-                                          values.end,
-                                        );
-                                      },
-                                    ),
-                                    Wrap(
-                                      spacing: 6,
-                                      children: [
-                                        ActionChip(
-                                          visualDensity: VisualDensity.compact,
-                                          label: const Text('Чилл 60–95'),
-                                          onPressed: () => filterNotifier
-                                              .applyBpmMood(60, 95),
-                                        ),
-                                        ActionChip(
-                                          visualDensity: VisualDensity.compact,
-                                          label: const Text('Ритм 95–130'),
-                                          onPressed: () => filterNotifier
-                                              .applyBpmMood(95, 130),
-                                        ),
-                                        ActionChip(
-                                          visualDensity: VisualDensity.compact,
-                                          label: const Text('Драйв 130–200'),
-                                          onPressed: () => filterNotifier
-                                              .applyBpmMood(130, 200),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                  ],
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: activeCount > 0
+                            ? tokens.accent.withValues(alpha: 0.65)
+                            : tokens.borderSubtle,
+                      ),
                     ),
+                  ),
+                  icon: const Icon(Icons.menu_rounded, size: 19),
+                  label: Text(
+                    activeCount > 0 ? 'Фильтры ($activeCount)' : 'Фильтры',
                   ),
                 ),
               ],
             ),
           ),
+
+          // Compact 1-line active filter summary strip (only visible when filters are active!)
+          if (activeCount > 0)
+            SizedBox(
+              height: 36,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                children: [
+                  if (filter.offlineOnly)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: const Text('Оффлайн'),
+                        onDeleted: () => filterNotifier.setOfflineOnly(false),
+                      ),
+                    ),
+                  if (filter.likedOnly)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: const Text('Любимые'),
+                        onDeleted: () => filterNotifier.setLikedOnly(false),
+                      ),
+                    ),
+                  if (filter.selectedSource != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('Источник: ${filter.selectedSource}'),
+                        onDeleted: () => filterNotifier.setSource(null),
+                      ),
+                    ),
+                  if (filter.selectedTag != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('#${filter.selectedTag}'),
+                        onDeleted: () => filterNotifier.setTag(null),
+                      ),
+                    ),
+                  if (filter.bpmFilterEnabled)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InputChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          'BPM: ${filter.minBpm.round()}–${filter.maxBpm.round()}',
+                        ),
+                        onDeleted: () => filterNotifier.toggleBpmFilter(false),
+                      ),
+                    ),
+                ],
+              ),
+            ),
 
           Expanded(
             child: tracksAsync.when(
@@ -381,7 +393,8 @@ class LibraryScreen extends ConsumerWidget {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontSize: 11.5),
                             ),
-                            if (track.effectiveTags.isNotEmpty)
+                            if (tokens.showTrackTags &&
+                                track.effectiveTags.isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(top: 2),
                                 child: Text(
@@ -628,6 +641,342 @@ class _TrackMetadataSheetState extends ConsumerState<_TrackMetadataSheet> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Structured 3-lines Filter Menu with collapsible sub-sections (подпункты)
+/// shared between Android (BottomSheet) and Desktop (Dialog).
+class _LibraryFiltersMenuContent extends ConsumerStatefulWidget {
+  const _LibraryFiltersMenuContent({
+    required this.offlineCount,
+    required this.totalTracks,
+    required this.artistsCount,
+    this.scrollController,
+  });
+
+  final int offlineCount;
+  final int totalTracks;
+  final int artistsCount;
+  final ScrollController? scrollController;
+
+  @override
+  ConsumerState<_LibraryFiltersMenuContent> createState() =>
+      _LibraryFiltersMenuContentState();
+}
+
+class _LibraryFiltersMenuContentState
+    extends ConsumerState<_LibraryFiltersMenuContent> {
+  bool _expandStatus = true;
+  bool _expandSources = true;
+  bool _expandBpm = true;
+  bool _expandTags = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final filter = ref.watch(libraryFilterProvider);
+    final filterNotifier = ref.read(libraryFilterProvider.notifier);
+    final tagCounts = ref.watch(libraryTagCountsProvider);
+    final filteredCount = ref.watch(libraryTracksProvider).value?.length;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
+          child: Row(
+            children: [
+              Icon(Icons.menu_rounded, color: tokens.accent, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Фильтры медиатеки',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      'Треков: ${widget.totalTracks} • Артистов: ${widget.artistsCount}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              if (filter.hasActiveFilters)
+                TextButton(
+                  onPressed: filterNotifier.clearFilters,
+                  child: const Text('Сбросить'),
+                ),
+              IconButton(
+                tooltip: 'Закрыть',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: ListView(
+            controller: widget.scrollController,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            children: [
+              // Подпункт 1: Статус
+              _FilterSubSection(
+                key: const Key('filter-sub-status'),
+                icon: Icons.check_circle_outline_rounded,
+                title: 'Статус и наличие',
+                badge: (filter.offlineOnly ? 1 : 0) + (filter.likedOnly ? 1 : 0),
+                initiallyExpanded: _expandStatus,
+                onExpansionChanged: (v) => setState(() => _expandStatus = v),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilterChip(
+                      key: const Key('library-filter-offline'),
+                      avatar: const Icon(Icons.offline_pin_outlined, size: 15),
+                      label: Text('Оффлайн (${widget.offlineCount})'),
+                      selected: filter.offlineOnly,
+                      onSelected: filterNotifier.setOfflineOnly,
+                    ),
+                    FilterChip(
+                      key: const Key('library-filter-liked'),
+                      avatar: const Icon(Icons.favorite_outline_rounded, size: 15),
+                      label: const Text('Любимые'),
+                      selected: filter.likedOnly,
+                      onSelected: filterNotifier.setLikedOnly,
+                    ),
+                  ],
+                ),
+              ),
+
+              // Подпункт 2: Источники
+              _FilterSubSection(
+                key: const Key('filter-sub-sources'),
+                icon: Icons.hub_outlined,
+                title: 'Источники музыки',
+                badge: filter.selectedSource != null ? 1 : 0,
+                initiallyExpanded: _expandSources,
+                onExpansionChanged: (v) => setState(() => _expandSources = v),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final src in const [
+                      (null, 'Все источники'),
+                      ('yandex', 'Яндекс'),
+                      ('spotify', 'Spotify'),
+                      ('youtube', 'YouTube'),
+                      ('local', 'Локальные'),
+                    ])
+                      ChoiceChip(
+                        key: Key('library-src-${src.$1 ?? 'all'}'),
+                        label: Text(src.$2),
+                        selected: filter.selectedSource == src.$1,
+                        onSelected: (_) => filterNotifier.setSource(src.$1),
+                      ),
+                  ],
+                ),
+              ),
+
+              // Подпункт 3: Ритм (BPM)
+              _FilterSubSection(
+                key: const Key('filter-sub-bpm'),
+                icon: Icons.speed_rounded,
+                title: filter.bpmFilterEnabled
+                    ? 'Ритм BPM (${filter.minBpm.round()}–${filter.maxBpm.round()})'
+                    : 'Ритм и темп (BPM)',
+                badge: filter.bpmFilterEnabled ? 1 : 0,
+                initiallyExpanded: _expandBpm,
+                onExpansionChanged: (v) => setState(() => _expandBpm = v),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            filter.bpmFilterEnabled
+                                ? 'Активен диапазон: ${filter.minBpm.round()}–${filter.maxBpm.round()} BPM'
+                                : 'Включить фильтр по темпу (BPM)',
+                            key: const Key('library-bpm-label'),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ),
+                        Switch(
+                          key: const Key('library-bpm-switch'),
+                          value: filter.bpmFilterEnabled,
+                          onChanged: filterNotifier.toggleBpmFilter,
+                        ),
+                      ],
+                    ),
+                    if (filter.bpmFilterEnabled) ...[
+                      RangeSlider(
+                        key: const Key('library-bpm-slider'),
+                        min: 60,
+                        max: 200,
+                        divisions: 28,
+                        values: RangeValues(filter.minBpm, filter.maxBpm),
+                        labels: RangeLabels(
+                          '${filter.minBpm.round()}',
+                          '${filter.maxBpm.round()}',
+                        ),
+                        onChanged: (values) => filterNotifier.setBpmRange(
+                          values.start,
+                          values.end,
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('Чилл 60–95'),
+                            onPressed: () => filterNotifier.applyBpmMood(60, 95),
+                          ),
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('Ритм 95–130'),
+                            onPressed: () => filterNotifier.applyBpmMood(95, 130),
+                          ),
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            label: const Text('Драйв 130–200'),
+                            onPressed: () => filterNotifier.applyBpmMood(130, 200),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Подпункт 4: Теги и жанры
+              if (tagCounts.isNotEmpty)
+                _FilterSubSection(
+                  key: const Key('filter-sub-tags'),
+                  icon: Icons.tag_rounded,
+                  title: 'Теги и жанры (${tagCounts.length})',
+                  badge: filter.selectedTag != null ? 1 : 0,
+                  initiallyExpanded: _expandTags,
+                  onExpansionChanged: (v) => setState(() => _expandTags = v),
+                  child: Wrap(
+                    key: const Key('library-tag-cloud'),
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final entry in tagCounts.take(40))
+                        ChoiceChip(
+                          key: Key('library-tag-${entry.key}'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text('#${entry.key} (${entry.value})'),
+                          selected: filter.selectedTag == entry.key,
+                          onSelected: (_) => filterNotifier.setTag(
+                            filter.selectedTag == entry.key ? null : entry.key,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: FilledButton(
+                  key: const Key('library-filters-apply-btn'),
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(
+                    filteredCount != null
+                        ? 'Показать треки ($filteredCount)'
+                        : 'Готово',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FilterSubSection extends StatelessWidget {
+  const _FilterSubSection({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.child,
+    this.badge = 0,
+    this.initiallyExpanded = false,
+    this.onExpansionChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final Widget child;
+  final int badge;
+  final bool initiallyExpanded;
+  final ValueChanged<bool>? onExpansionChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          onExpansionChanged: onExpansionChanged,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          leading: Icon(icon, size: 19, color: tokens.accent),
+          title: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (badge > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: tokens.accent.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '$badge',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accent,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          children: [
+            Align(alignment: Alignment.centerLeft, child: child),
+          ],
+        ),
       ),
     );
   }

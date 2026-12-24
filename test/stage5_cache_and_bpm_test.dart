@@ -283,16 +283,24 @@ void main() {
       expect(find.byKey(const Key('library-track-fast')), findsOneWidget);
       expect(find.text('122 BPM'), findsOneWidget);
 
-      // Enable BPM filter (default range 90–130 BPM) -> only 122 BPM remains!
+      // Open 3-lines Filter Menu -> enable BPM filter (default range 90–130 BPM) -> only 122 BPM remains!
+      await tester.tap(find.byKey(const Key('library-filters-menu-btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('library-bpm-switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library-filters-apply-btn')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('library-track-mid')), findsOneWidget);
       expect(find.byKey(const Key('library-track-slow')), findsNothing);
       expect(find.byKey(const Key('library-track-fast')), findsNothing);
 
-      // Disable BPM filter and verify text search.
+      // Disable BPM filter via 3-lines Filter Menu and verify text search.
+      await tester.tap(find.byKey(const Key('library-filters-menu-btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('library-bpm-switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library-filters-apply-btn')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('library-search-field')), 'Liquid');
       await tester.pumpAndSettle();

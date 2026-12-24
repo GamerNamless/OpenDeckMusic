@@ -4,16 +4,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:opendeck_music_source_api/music_source_api.dart';
 
+import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
+import '../../shared/widgets/app_backdrop.dart';
 import '../../shared/widgets/mini_player_bar.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../wave/playlist_dialogs.dart';
 import 'player_controller.dart';
-import 'widgets/fft_visualizer_painter.dart';
 
 /// Full-screen player bound live to [playerControllerProvider] with real album
-/// cover art, 60 FPS Rust FFT visualization, volume, shuffle/repeat, and queue sheet.
+/// cover art, glass transport deck, queue sheet and desktop/phone layouts.
 class FullPlayerScreen extends ConsumerStatefulWidget {
   const FullPlayerScreen({super.key});
 
@@ -24,75 +26,142 @@ class FullPlayerScreen extends ConsumerStatefulWidget {
 class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
   double? _draggingSeekMs;
 
-  void _showQueueSheet(BuildContext context, PlayerUiState state) {
+  void _showQueueSheet(BuildContext context, PlayerUiState _) {
     final tokens = context.tokens;
-    final controller = ref.read(playerControllerProvider.notifier);
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: tokens.surface,
+      backgroundColor: tokens.surfaceElevated,
       isScrollControlled: true,
       builder: (sheetCtx) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.6,
-        maxChildSize: 0.9,
-        builder: (_, scrollCtrl) => Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Очередь воспроизведения (${state.queue.length})',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(sheetCtx).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: ListView.builder(
-                controller: scrollCtrl,
-                itemCount: state.queue.length,
-                itemBuilder: (_, index) {
-                  final item = state.queue[index];
-                  final active = index == state.currentIndex;
-                  return ListTile(
-                    leading: Icon(
-                      active
-                          ? Icons.equalizer_rounded
-                          : Icons.music_note_rounded,
-                      color: active ? tokens.accent : tokens.textSecondary,
-                    ),
-                    title: Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: active ? tokens.accent : tokens.textPrimary,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w400,
+        initialChildSize: 0.65,
+        maxChildSize: 0.92,
+        builder: (_, scrollCtrl) => Consumer(
+          builder: (context, ref, _) {
+            final liveState = ref.watch(playerControllerProvider);
+            final controller = ref.read(playerControllerProvider.notifier);
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 12, 10),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: tokens.accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(
+                          Icons.queue_music_rounded,
+                          color: tokens.accent,
+                          size: 19,
+                        ),
                       ),
-                    ),
-                    subtitle: Text(
-                      item.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onTap: () {
-                      Navigator.of(sheetCtx).pop();
-                      controller.playAt(index);
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Очередь воспроизведения (${liveState.queue.length})',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            Text(
+                              'Перетаскивайте ☰, чтобы менять порядок треков',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    scrollController: scrollCtrl,
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                    itemCount: liveState.queue.length,
+                    onReorderItem: (oldIndex, newIndex) =>
+                        controller.reorderQueue(
+                          oldIndex,
+                          newIndex,
+                          adjustForRemoval: false,
+                        ),
+                    itemBuilder: (_, index) {
+                      final item = liveState.queue[index];
+                      final active = index == liveState.currentIndex;
+                      return Material(
+                        key: ValueKey<String>('sheet-queue-${item.key}-$index'),
+                        color: active
+                            ? tokens.accent.withValues(alpha: 0.10)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                        child: ListTile(
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: active
+                                  ? tokens.accent.withValues(alpha: 0.28)
+                                  : Colors.transparent,
+                            ),
+                          ),
+                          leading: Icon(
+                            active
+                                ? Icons.equalizer_rounded
+                                : Icons.music_note_rounded,
+                            color: active
+                                ? tokens.accent
+                                : tokens.textSecondary,
+                          ),
+                          title: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: active
+                                  ? tokens.accent
+                                  : tokens.textPrimary,
+                              fontWeight: active
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          subtitle: Text(
+                            item.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: ReorderableDragStartListener(
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Icon(
+                                Icons.drag_handle_rounded,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            controller.playAt(index);
+                          },
+                        ),
+                      );
                     },
-                  );
-                },
-              ),
-            ),
-          ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -102,7 +171,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final controller = ref.read(playerControllerProvider.notifier);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: context.tokens.surface,
+      backgroundColor: context.tokens.surfaceElevated,
       builder: (sheetCtx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -147,18 +216,60 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final appearance = ref.watch(appearanceProvider);
     final state = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
     final track = state.currentTrack;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = switch (tokens.playerLayoutStyle) {
+      PlayerLayoutStyle.split => width >= 820,
+      PlayerLayoutStyle.compact => false,
+      PlayerLayoutStyle.auto => width >= 1040,
+    };
 
     final maxMs = state.duration.inMilliseconds > 0
         ? state.duration.inMilliseconds.toDouble()
         : 1.0;
-    final currentMs = (_draggingSeekMs ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, maxMs);
+    final currentMs =
+        (_draggingSeekMs ?? state.position.inMilliseconds.toDouble()).clamp(
+          0.0,
+          maxMs,
+        );
     final isOffline =
         track?.localPath != null && File(track!.localPath!).existsSync();
+
+    final artwork = _buildArtwork(
+      context,
+      tokens,
+      state,
+      track,
+      wide
+          ? (tokens.coverSize + 92).clamp(240.0, 352.0)
+          : tokens.coverSize.clamp(170.0, 248.0),
+    );
+    final info = _buildInfo(context, tokens, state, track, wide: wide);
+    final topSection = wide
+        ? Row(
+            key: const Key('full-player-wide-layout'),
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              artwork,
+              const SizedBox(width: 42),
+              Expanded(child: info),
+            ],
+          )
+        : Column(
+            key: const Key('full-player-compact-layout'),
+            mainAxisSize: MainAxisSize.min,
+            children: [artwork, const SizedBox(height: 16), info],
+          );
+    final deck = _buildControlsDeck(
+      context,
+      tokens,
+      state,
+      controller,
+      maxMs: maxMs,
+      currentMs: currentMs,
+    );
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -168,14 +279,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
           }
         },
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-          if (state.hasTrack) {
-            controller.seekBy(const Duration(seconds: -5));
-          }
+          if (state.hasTrack) controller.seekBy(const Duration(seconds: -5));
         },
         const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-          if (state.hasTrack) {
-            controller.seekBy(const Duration(seconds: 5));
-          }
+          if (state.hasTrack) controller.seekBy(const Duration(seconds: 5));
         },
         const SingleActivator(LogicalKeyboardKey.arrowUp): () {
           controller.setVolume(state.volume + 0.05);
@@ -187,561 +294,643 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          key: const Key('full-player-close'),
-          tooltip: 'Свернуть плеер',
-          onPressed: () => context.pop(),
-          icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 30),
-        ),
-        title: const Text('Сейчас играет'),
-        centerTitle: true,
-        actions: [
-          if (track != null)
-            IconButton(
-              key: const Key('full-player-add-playlist'),
-              tooltip: 'Добавить в плейлист',
-              onPressed: () => showAddToPlaylistSheet(context, ref, track),
-              icon: const Icon(Icons.playlist_add_rounded),
-            ),
-          if (state.queue.isNotEmpty)
-            IconButton(
-              key: const Key('full-player-queue-btn'),
-              tooltip: 'Очередь (${state.queue.length})',
-              onPressed: () => _showQueueSheet(context, state),
-              icon: const Icon(Icons.queue_music_rounded),
-            ),
-          if (track != null) ...[
-            if (state.isDownloadingCurrent)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            else
-              IconButton(
-                key: const Key('full-player-download'),
-                tooltip: isOffline
-                    ? 'Доступно оффлайн'
-                    : 'Скачать оффлайн (кэш + BPM)',
-                onPressed: controller.downloadCurrentTrack,
-                icon: Icon(
-                  isOffline
-                      ? Icons.offline_pin_rounded
-                      : Icons.download_for_offline_outlined,
-                  color: isOffline
-                      ? tokens.accentSecondary
-                      : tokens.textSecondary,
-                ),
+        child: AppBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              surfaceTintColor: Colors.transparent,
+              leading: IconButton(
+                key: const Key('full-player-close'),
+                tooltip: 'Назад / Свернуть плеер',
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    context.go(AppRoutes.wave);
+                  }
+                },
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
               ),
-            IconButton(
-              key: const Key('full-player-like'),
-              tooltip: track.isLiked ? 'Убрать лайк' : 'Нравится',
-              onPressed: controller.toggleCurrentLike,
-              icon: AnimatedIconPop(
-                child: Icon(
-                  track.isLiked
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  key: ValueKey<bool>(track.isLiked),
-                  color: track.isLiked ? tokens.accent : tokens.textSecondary,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            if (track != null)
-              Positioned(
-                top: 6,
-                right: 16,
-                child: Wrap(
-                  key: const Key('full-player-top-right-badges'),
-                  spacing: 6,
-                  runSpacing: 4,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    _HeaderBadge(
-                      label: track.source.toUpperCase(),
-                      accent: true,
-                    ),
-                    if (track.bpm != null && track.bpm! > 0)
-                      _HeaderBadge(label: '${track.bpm!.round()} BPM'),
-                    if (state.queue.length > 1)
-                      _HeaderBadge(
-                        label: '${state.currentIndex + 1} / ${state.queue.length}',
+              title: const Text('Сейчас играет'),
+              centerTitle: true,
+              actions: [
+                if (track != null)
+                  IconButton(
+                    key: const Key('full-player-add-playlist'),
+                    tooltip: 'Добавить в плейлист',
+                    onPressed: () =>
+                        showAddToPlaylistSheet(context, ref, track),
+                    icon: const Icon(Icons.playlist_add_rounded),
+                  ),
+                if (state.queue.isNotEmpty)
+                  IconButton(
+                    key: const Key('full-player-queue-btn'),
+                    tooltip: 'Очередь (${state.queue.length})',
+                    onPressed: () => _showQueueSheet(context, state),
+                    icon: const Icon(Icons.queue_music_rounded),
+                  ),
+                if (track != null) ...[
+                  if (state.isDownloadingCurrent)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      child: SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       ),
-                    if (track.year != null)
-                      _HeaderBadge(label: '${track.year}'),
-                  ],
-                ),
-              ),
-            Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 34, 20, 12),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                  Hero(
-                    tag: MiniPlayerBar.artworkHeroTag,
-                    child: AnimatedScale(
-                      scale: state.isPlaying ? 1.0 : 0.94,
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeOutCubic,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: 244,
-                          maxHeight: 244,
-                        ),
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 320),
-                            curve: Curves.easeOutCubic,
-                            clipBehavior: Clip.antiAlias,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(22),
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  tokens.surfaceElevated,
-                                  tokens.surface,
-                                ],
-                              ),
-                              border: Border.all(
-                                color: state.isPlaying
-                                    ? tokens.accent.withValues(alpha: 0.35)
-                                    : tokens.borderSubtle,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (state.isPlaying
-                                          ? tokens.accent
-                                          : Colors.black)
-                                      .withValues(
-                                        alpha: state.isPlaying ? 0.16 : 0.25,
-                                      ),
-                                  blurRadius: state.isPlaying ? 28 : 14,
-                                  offset: const Offset(0, 10),
-                                ),
-                              ],
-                            ),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                AnimatedSwitcher(
-                                  duration: const Duration(milliseconds: 280),
-                                  child: track?.coverUrl != null &&
-                                          track!.coverUrl!.isNotEmpty
-                                      ? Image.network(
-                                          track.coverUrl!,
-                                          key: ValueKey<String>(track.coverUrl!),
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Center(
-                                            child: Icon(
-                                              state.isPlaying
-                                                  ? Icons.music_note_rounded
-                                                  : Icons.graphic_eq_rounded,
-                                              size: 62,
-                                              color: tokens.accent,
-                                            ),
-                                          ),
-                                        )
-                                      : Center(
-                                          key: ValueKey<String>(
-                                            'art-${track?.key ?? 'empty'}',
-                                          ),
-                                          child: Icon(
-                                            state.isPlaying
-                                                ? Icons.music_note_rounded
-                                                : Icons.graphic_eq_rounded,
-                                            size: 62,
-                                            color: tokens.accent,
-                                          ),
-                                        ),
-                                ),
-                                if (appearance.showFftVisualizer)
-                                  Positioned(
-                                    left: 0,
-                                    right: 0,
-                                    bottom: 0,
-                                    child: Container(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        12,
-                                        18,
-                                        12,
-                                        10,
-                                      ),
-                                      decoration: const BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          colors: [
-                                            Colors.transparent,
-                                            Color(0xCC0E0F12),
-                                          ],
-                                        ),
-                                      ),
-                                      child: FftVisualizerWidget(
-                                        key: const Key('full-player-fft'),
-                                        bands: state.spectrum,
-                                        height: 56,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
+                    )
+                  else
+                    IconButton(
+                      key: const Key('full-player-download'),
+                      tooltip: isOffline
+                          ? 'Доступно оффлайн'
+                          : 'Скачать оффлайн (кэш + BPM)',
+                      onPressed: controller.downloadCurrentTrack,
+                      icon: Icon(
+                        isOffline
+                            ? Icons.offline_pin_rounded
+                            : Icons.download_for_offline_outlined,
+                        color: isOffline
+                            ? tokens.accentSecondary
+                            : tokens.textSecondary,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  SmoothEntrance(
-                    key: ValueKey<String>(track?.key ?? 'none'),
-                    duration: const Duration(milliseconds: 200),
-                    slideY: 6.0,
-                    child: Column(
-                      children: [
-                        Text(
-                          track?.title ?? 'Трек не выбран',
-                          key: const Key('full-player-title'),
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          track != null
-                              ? [
-                                  track.artist,
-                                  if (track.album != null &&
-                                      track.album!.isNotEmpty)
-                                    track.album!,
-                                ].join(' • ')
-                              : 'Выберите трек на экране «Моя волна» или в очереди',
-                          key: const Key('full-player-artist'),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                  IconButton(
+                    key: const Key('full-player-like'),
+                    tooltip: track.isLiked ? 'Убрать лайк' : 'Нравится',
+                    onPressed: controller.toggleCurrentLike,
+                    icon: AnimatedIconPop(
+                      child: Icon(
+                        track.isLiked
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        key: ValueKey<bool>(track.isLiked),
+                        color: track.isLiked
+                            ? tokens.accent
+                            : tokens.textSecondary,
+                      ),
                     ),
-                  ),
-                  if (track != null && track.effectiveTags.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 5,
-                      runSpacing: 4,
-                      alignment: WrapAlignment.center,
-                      children: [
-                        for (final tag in track.effectiveTags.take(4))
-                          Text(
-                            '#$tag',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  fontSize: 11,
-                                  color: tokens.accent.withValues(alpha: 0.85),
-                                ),
-                          ),
-                      ],
-                    ),
-                  ],
-                  SmoothExpand(
-                    visible: state.errorMessage != null,
-                    child: state.errorMessage != null
-                        ? Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.error.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.error.withValues(alpha: 0.4),
-                                ),
-                              ),
-                              child: Column(
-                                children: [
-                                  Text(
-                                    state.errorMessage!,
-                                    textAlign: TextAlign.center,
-                                    style: Theme.of(context).textTheme.bodySmall
-                                        ?.copyWith(
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.error,
-                                        ),
-                                  ),
-                                  if (state.hasTrack) ...[
-                                    const SizedBox(height: 6),
-                                    OutlinedButton.icon(
-                                      onPressed: () =>
-                                          controller.playAt(state.currentIndex),
-                                      icon: const Icon(
-                                        Icons.refresh_rounded,
-                                        size: 15,
-                                      ),
-                                      label: const Text('Повторить'),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  const SizedBox(height: 10),
-                  Slider(
-                    key: const Key('full-player-slider'),
-                    value: currentMs,
-                    max: maxMs,
-                    onChanged: state.hasTrack
-                        ? (val) {
-                            setState(() => _draggingSeekMs = val);
-                            controller.seek(Duration(milliseconds: val.round()));
-                          }
-                        : null,
-                    onChangeEnd: state.hasTrack
-                        ? (val) {
-                            setState(() => _draggingSeekMs = null);
-                            controller.seek(Duration(milliseconds: val.round()));
-                          }
-                        : null,
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          _formatDuration(
-                            Duration(milliseconds: currentMs.round()),
-                          ),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        Text(
-                          _formatDuration(state.duration),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  // Transport controls: Shuffle | Prev | Play/Pause | Next | Repeat
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      IconButton(
-                        key: const Key('full-player-shuffle'),
-                        tooltip: 'Перемешать',
-                        onPressed: controller.toggleShuffle,
-                        icon: Icon(
-                          Icons.shuffle_rounded,
-                          color: state.isShuffleEnabled
-                              ? tokens.accent
-                              : tokens.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        key: const Key('full-player-prev'),
-                        tooltip: 'Предыдущий трек',
-                        onPressed: state.hasTrack
-                            ? controller.skipPrevious
-                            : null,
-                        iconSize: 32,
-                        icon: const Icon(Icons.skip_previous_rounded),
-                      ),
-                      const SizedBox(width: 12),
-                      FilledButton(
-                        key: const Key('full-player-play-pause'),
-                        onPressed: state.hasTrack || state.queue.isNotEmpty
-                            ? controller.togglePlayPause
-                            : null,
-                        style: FilledButton.styleFrom(
-                          shape: const CircleBorder(),
-                          padding: const EdgeInsets.all(14),
-                        ),
-                        child: state.isBuffering
-                            ? const SizedBox(
-                                width: 26,
-                                height: 26,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: Color(0xFF0E0F12),
-                                ),
-                              )
-                            : AnimatedIconPop(
-                                child: Icon(
-                                  state.isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  key: ValueKey<bool>(state.isPlaying),
-                                  size: 28,
-                                ),
-                              ),
-                      ),
-                      const SizedBox(width: 12),
-                      IconButton(
-                        key: const Key('full-player-next'),
-                        tooltip: 'Следующий трек',
-                        onPressed: state.canSkipNext
-                            ? controller.skipNext
-                            : null,
-                        iconSize: 32,
-                        icon: const Icon(Icons.skip_next_rounded),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        key: const Key('full-player-repeat'),
-                        tooltip: switch (state.repeatMode) {
-                          PlaybackRepeatMode.off => 'Повтор выключен',
-                          PlaybackRepeatMode.all => 'Повторять очередь',
-                          PlaybackRepeatMode.one => 'Повторять трек',
-                        },
-                        onPressed: controller.cycleRepeatMode,
-                        icon: Icon(
-                          state.repeatMode == PlaybackRepeatMode.one
-                              ? Icons.repeat_one_rounded
-                              : Icons.repeat_rounded,
-                          color: state.repeatMode != PlaybackRepeatMode.off
-                              ? tokens.accent
-                              : tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Pro controls strip: -10s | Speed | Sleep Timer | +10s
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      IconButton(
-                        key: const Key('full-player-back-10'),
-                        tooltip: 'Назад на 10 сек',
-                        onPressed: state.hasTrack
-                            ? () => controller.seekBy(
-                                  const Duration(seconds: -10),
-                                )
-                            : null,
-                        icon: const Icon(Icons.replay_10_rounded, size: 22),
-                      ),
-                      PopupMenuButton<double>(
-                        key: const Key('full-player-speed'),
-                        tooltip: 'Скорость воспроизведения',
-                        onSelected: controller.setSpeed,
-                        itemBuilder: (_) => [
-                          for (final s in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
-                            PopupMenuItem<double>(
-                              value: s,
-                              child: Text('${s}x'),
-                            ),
-                        ],
-                        child: Chip(
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(Icons.speed_rounded, size: 15),
-                          label: Text('${state.speed}x'),
-                        ),
-                      ),
-                      ActionChip(
-                        key: const Key('full-player-sleep-timer'),
-                        visualDensity: VisualDensity.compact,
-                        avatar: Icon(
-                          Icons.bedtime_outlined,
-                          size: 15,
-                          color: (state.sleepTimerRemaining != null ||
-                                  state.sleepAfterCurrentTrack)
-                              ? tokens.accent
-                              : null,
-                        ),
-                        label: Text(
-                          state.sleepTimerRemaining != null
-                              ? _formatDuration(state.sleepTimerRemaining!)
-                              : state.sleepAfterCurrentTrack
-                              ? 'До конца'
-                              : 'Сон',
-                        ),
-                        onPressed: () => _showSleepTimerSheet(context, state),
-                      ),
-                      IconButton(
-                        key: const Key('full-player-fwd-10'),
-                        tooltip: 'Вперёд на 10 сек',
-                        onPressed: state.hasTrack
-                            ? () => controller.seekBy(
-                                  const Duration(seconds: 10),
-                                )
-                            : null,
-                        icon: const Icon(Icons.forward_10_rounded, size: 22),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  // Volume bar
-                  Row(
-                    children: [
-                      IconButton(
-                        key: const Key('full-player-mute'),
-                        tooltip: state.isMuted ? 'Включить звук' : 'Без звука',
-                        onPressed: controller.toggleMute,
-                        icon: Icon(
-                          state.isMuted || state.volume == 0
-                              ? Icons.volume_off_rounded
-                              : state.volume < 0.5
-                              ? Icons.volume_down_rounded
-                              : Icons.volume_up_rounded,
-                          size: 20,
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          key: const Key('full-player-volume'),
-                          value: state.isMuted ? 0.0 : state.volume,
-                          min: 0.0,
-                          max: 1.0,
-                          onChanged: controller.setVolume,
-                        ),
-                      ),
-                      SizedBox(
-                        width: 36,
-                        child: Text(
-                          '${((state.isMuted ? 0.0 : state.volume) * 100).round()}%',
-                          textAlign: TextAlign.end,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
                   ),
                 ],
+              ],
+            ),
+            body: SafeArea(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  wide ? 32 : 20,
+                  wide ? 26 : 12,
+                  wide ? 32 : 20,
+                  24,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 980 : 460),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        topSection,
+                        SizedBox(height: wide ? 24 : 10),
+                        deck,
+                        if (wide) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            'ПРОБЕЛ — пауза  •  ← / → — ±5 сек  •  M — звук',
+                            style: Theme.of(context).textTheme.labelMedium
+                                ?.copyWith(fontSize: 10, letterSpacing: 0.4),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         ),
-          ],
+      ),
+    );
+  }
+
+  Widget _buildArtwork(
+    BuildContext context,
+    DesignTokens tokens,
+    PlayerUiState state,
+    Track? track,
+    double size,
+  ) {
+    final radius = switch (tokens.coverShape) {
+      CoverArtShape.circle => size / 2,
+      CoverArtShape.square => 8.0,
+      CoverArtShape.rounded => 24.0,
+    };
+    final glow = tokens.glowIntensity.clamp(0.0, 1.8);
+    return Hero(
+      tag: MiniPlayerBar.artworkHeroTag,
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                tokens.surfaceElevated,
+                Color.lerp(tokens.surface, tokens.accent, 0.055)!,
+                tokens.surface,
+              ],
+            ),
+            border: Border.all(
+              color: state.isPlaying
+                  ? tokens.accent.withValues(alpha: 0.58)
+                  : tokens.borderSubtle,
+              width: 1.6,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.52),
+                blurRadius: 36,
+                offset: const Offset(0, 18),
+              ),
+              if (state.isPlaying && glow > 0)
+                BoxShadow(
+                  color: tokens.accent.withValues(
+                    alpha: (0.16 * glow).clamp(0.0, 0.30),
+                  ),
+                  blurRadius: 56,
+                  spreadRadius: 4,
+                ),
+            ],
+          ),
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 280),
+            child: track?.coverUrl != null && track!.coverUrl!.isNotEmpty
+                ? Image.network(
+                    track.coverUrl!,
+                    key: ValueKey<String>(track.coverUrl!),
+                    fit: BoxFit.cover,
+                    width: size,
+                    height: size,
+                    errorBuilder: (_, _, _) =>
+                        _artworkFallback(tokens, state, size),
+                  )
+                : _artworkFallback(
+                    tokens,
+                    state,
+                    size,
+                    key: ValueKey<String>('art-${track?.key ?? 'empty'}'),
+                  ),
+          ),
         ),
       ),
-    ),
-    ),
+    );
+  }
+
+  Widget _artworkFallback(
+    DesignTokens tokens,
+    PlayerUiState state,
+    double size, {
+    Key? key,
+  }) {
+    return Center(
+      key: key,
+      child: Container(
+        width: size * 0.38,
+        height: size * 0.38,
+        decoration: BoxDecoration(
+          color: tokens.accent.withValues(alpha: 0.10),
+          shape: BoxShape.circle,
+          border: Border.all(color: tokens.accent.withValues(alpha: 0.20)),
+        ),
+        child: Icon(
+          state.isPlaying ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
+          size: size * 0.19,
+          color: tokens.accent,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInfo(
+    BuildContext context,
+    DesignTokens tokens,
+    PlayerUiState state,
+    Track? track, {
+    required bool wide,
+  }) {
+    final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+    final textAlign = wide ? TextAlign.left : TextAlign.center;
+    final tags = track?.effectiveTags ?? const <String>[];
+    return SmoothEntrance(
+      key: ValueKey<String>(track?.key ?? 'none'),
+      duration: const Duration(milliseconds: 220),
+      slideY: 6.0,
+      child: Column(
+        crossAxisAlignment: align,
+        children: [
+          if (track != null && tokens.showPlayerBadges) ...[
+            Wrap(
+              key: const Key('full-player-top-right-badges'),
+              spacing: 6,
+              runSpacing: 4,
+              alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+              children: [
+                _HeaderBadge(label: track.source.toUpperCase(), accent: true),
+                if (track.bpm != null && track.bpm! > 0)
+                  _HeaderBadge(label: '${track.bpm!.round()} BPM'),
+                if (state.queue.length > 1)
+                  _HeaderBadge(
+                    label: '${state.currentIndex + 1} / ${state.queue.length}',
+                  ),
+                if (track.year != null) _HeaderBadge(label: '${track.year}'),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          Text(
+            track?.title ?? 'Трек не выбран',
+            key: const Key('full-player-title'),
+            textAlign: textAlign,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontSize: wide ? 31 : 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: wide ? -0.9 : -0.4,
+              height: 1.12,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            track != null
+                ? [
+                    track.artist,
+                    if (track.album != null && track.album!.isNotEmpty)
+                      track.album!,
+                  ].join(' • ')
+                : 'Выберите трек на экране «Моя волна» или в очереди',
+            key: const Key('full-player-artist'),
+            textAlign: textAlign,
+            maxLines: wide ? 2 : 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              fontSize: wide ? 14 : 12,
+              color: tokens.textSecondary,
+              height: 1.35,
+            ),
+          ),
+          if (track != null && tokens.showTrackTags && tags.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Wrap(
+              spacing: 6,
+              runSpacing: 5,
+              alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+              children: [
+                for (final tag in tags.take(5))
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: tokens.accent.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: Text(
+                      '#$tag',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: 10.5,
+                        color: tokens.accent.withValues(alpha: 0.9),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          SmoothExpand(
+            visible: state.errorMessage != null,
+            child: state.errorMessage != null
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.error
+                            .withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.error
+                              .withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            state.errorMessage!,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                          ),
+                          if (state.hasTrack) ...[
+                            const SizedBox(height: 6),
+                            OutlinedButton.icon(
+                              onPressed: () => ref
+                                  .read(playerControllerProvider.notifier)
+                                  .playAt(state.currentIndex),
+                              icon: const Icon(Icons.refresh_rounded, size: 15),
+                              label: const Text('Повторить'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildControlsDeck(
+    BuildContext context,
+    DesignTokens tokens,
+    PlayerUiState state,
+    PlayerController controller, {
+    required double maxMs,
+    required double currentMs,
+  }) {
+    final deckColor = switch (tokens.surfaceStyle) {
+      AppSurfaceStyle.solid => tokens.surface,
+      AppSurfaceStyle.glass => tokens.surfaceGlass,
+      AppSurfaceStyle.outline => tokens.surface.withValues(alpha: 0.34),
+    };
+    final shuffleActive = state.isShuffleEnabled;
+    final repeatActive = state.repeatMode != PlaybackRepeatMode.off;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      decoration: BoxDecoration(
+        color: deckColor,
+        borderRadius: BorderRadius.circular(tokens.cardRadius + 9),
+        border: Border.all(
+          color: tokens.borderSubtle.withValues(
+            alpha: tokens.borderOpacity.clamp(0.0, 1.0),
+          ),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 28,
+            offset: const Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Slider(
+            key: const Key('full-player-slider'),
+            value: currentMs,
+            max: maxMs,
+            onChanged: state.hasTrack
+                ? (val) {
+                    setState(() => _draggingSeekMs = val);
+                    controller.seek(Duration(milliseconds: val.round()));
+                  }
+                : null,
+            onChangeEnd: state.hasTrack
+                ? (val) {
+                    setState(() => _draggingSeekMs = null);
+                    controller.seek(Duration(milliseconds: val.round()));
+                  }
+                : null,
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _formatDuration(Duration(milliseconds: currentMs.round())),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  _formatDuration(state.duration),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                key: const Key('full-player-shuffle'),
+                tooltip: 'Перемешать',
+                onPressed: controller.toggleShuffle,
+                style: IconButton.styleFrom(
+                  backgroundColor: shuffleActive
+                      ? tokens.accent.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  foregroundColor: shuffleActive
+                      ? tokens.accent
+                      : tokens.textSecondary,
+                ),
+                icon: const Icon(Icons.shuffle_rounded),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('full-player-prev'),
+                tooltip: 'Предыдущий трек',
+                onPressed: state.hasTrack ? controller.skipPrevious : null,
+                iconSize: 34,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              const SizedBox(width: 10),
+              FilledButton(
+                key: const Key('full-player-play-pause'),
+                onPressed: state.hasTrack || state.queue.isNotEmpty
+                    ? controller.togglePlayPause
+                    : null,
+                style: FilledButton.styleFrom(
+                  backgroundColor: tokens.accent,
+                  foregroundColor: const Color(0xFF101114),
+                  shape: const CircleBorder(),
+                  padding: const EdgeInsets.all(16),
+                  elevation: 3,
+                  shadowColor: tokens.accent.withValues(alpha: 0.45),
+                ),
+                child: state.isBuffering
+                    ? const SizedBox(
+                        width: 27,
+                        height: 27,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Color(0xFF101114),
+                        ),
+                      )
+                    : AnimatedIconPop(
+                        child: Icon(
+                          state.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          key: ValueKey<bool>(state.isPlaying),
+                          size: 30,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 10),
+              IconButton(
+                key: const Key('full-player-next'),
+                tooltip: 'Следующий трек',
+                onPressed: state.canSkipNext ? controller.skipNext : null,
+                iconSize: 34,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                key: const Key('full-player-repeat'),
+                tooltip: switch (state.repeatMode) {
+                  PlaybackRepeatMode.off => 'Повтор выключен',
+                  PlaybackRepeatMode.all => 'Повторять очередь',
+                  PlaybackRepeatMode.one => 'Повторять трек',
+                },
+                onPressed: controller.cycleRepeatMode,
+                style: IconButton.styleFrom(
+                  backgroundColor: repeatActive
+                      ? tokens.accent.withValues(alpha: 0.16)
+                      : Colors.transparent,
+                  foregroundColor: repeatActive
+                      ? tokens.accent
+                      : tokens.textSecondary,
+                ),
+                icon: Icon(
+                  state.repeatMode == PlaybackRepeatMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              IconButton(
+                key: const Key('full-player-back-10'),
+                tooltip: 'Назад на 10 сек',
+                onPressed: state.hasTrack
+                    ? () => controller.seekBy(const Duration(seconds: -10))
+                    : null,
+                icon: const Icon(Icons.replay_10_rounded, size: 22),
+              ),
+              PopupMenuButton<double>(
+                key: const Key('full-player-speed'),
+                tooltip: 'Скорость воспроизведения',
+                onSelected: controller.setSpeed,
+                itemBuilder: (_) => [
+                  for (final s in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+                    PopupMenuItem<double>(value: s, child: Text('${s}x')),
+                ],
+                child: Chip(
+                  visualDensity: VisualDensity.compact,
+                  avatar: const Icon(Icons.speed_rounded, size: 15),
+                  label: Text('${state.speed}x'),
+                ),
+              ),
+              ActionChip(
+                key: const Key('full-player-sleep-timer'),
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  Icons.bedtime_outlined,
+                  size: 15,
+                  color:
+                      (state.sleepTimerRemaining != null ||
+                          state.sleepAfterCurrentTrack)
+                      ? tokens.accent
+                      : null,
+                ),
+                label: Text(
+                  state.sleepTimerRemaining != null
+                      ? _formatDuration(state.sleepTimerRemaining!)
+                      : state.sleepAfterCurrentTrack
+                      ? 'До конца'
+                      : 'Сон',
+                ),
+                onPressed: () => _showSleepTimerSheet(context, state),
+              ),
+              IconButton(
+                key: const Key('full-player-fwd-10'),
+                tooltip: 'Вперёд на 10 сек',
+                onPressed: state.hasTrack
+                    ? () => controller.seekBy(const Duration(seconds: 10))
+                    : null,
+                icon: const Icon(Icons.forward_10_rounded, size: 22),
+              ),
+            ],
+          ),
+          Divider(
+            height: 22,
+            color: tokens.borderSubtle.withValues(alpha: 0.65),
+          ),
+          Row(
+            children: [
+              IconButton(
+                key: const Key('full-player-mute'),
+                tooltip: state.isMuted ? 'Включить звук' : 'Без звука',
+                onPressed: controller.toggleMute,
+                icon: Icon(
+                  state.isMuted || state.volume == 0
+                      ? Icons.volume_off_rounded
+                      : state.volume < 0.5
+                      ? Icons.volume_down_rounded
+                      : Icons.volume_up_rounded,
+                  size: 20,
+                  color: tokens.textSecondary,
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  key: const Key('full-player-volume'),
+                  value: state.isMuted ? 0.0 : state.volume,
+                  min: 0.0,
+                  max: 1.0,
+                  onChanged: controller.setVolume,
+                ),
+              ),
+              SizedBox(
+                width: 38,
+                child: Text(
+                  '${((state.isMuted ? 0.0 : state.volume) * 100).round()}%',
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -767,7 +956,7 @@ class _HeaderBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: accent
             ? tokens.accent.withValues(alpha: 0.14)
-            : tokens.surfaceElevated,
+            : tokens.surfaceElevated.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
           color: accent

@@ -1,12 +1,16 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'core/logging/app_logger.dart';
+import 'features/player/playback_session.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Route uncaught Flutter UI and platform isolate errors into the in-app log hub.
@@ -45,5 +49,25 @@ void main() {
     );
   }
 
-  runApp(const ProviderScope(child: OpenDeckMusicApp()));
+  PlaybackSessionStore sessionStore = const NoopPlaybackSessionStore();
+  try {
+    final supportDir = await getApplicationSupportDirectory();
+    final sessionFile = File(
+      '${supportDir.path}${Platform.pathSeparator}opendeck_playback_session.json',
+    );
+    sessionStore = FilePlaybackSessionStore(sessionFile);
+  } catch (error) {
+    AppLogHub.instance.warning(
+      'Player',
+      'Хранилище сессии недоступно — очередь не будет сохраняться между запусками',
+      error: error,
+    );
+  }
+
+  runApp(
+    ProviderScope(
+      overrides: [playbackSessionStoreProvider.overrideWithValue(sessionStore)],
+      child: const OpenDeckMusicApp(),
+    ),
+  );
 }

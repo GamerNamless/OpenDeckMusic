@@ -15,6 +15,7 @@ class QueueScreen extends ConsumerWidget {
     final controller = ref.read(playerControllerProvider.notifier);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Очередь'),
         actions: [
@@ -70,59 +71,85 @@ class QueueScreen extends ConsumerWidget {
                 ),
               ),
             )
-          : ListView.separated(
+          : ReorderableListView.builder(
               padding: const EdgeInsets.all(14),
+              buildDefaultDragHandles: false,
               itemCount: state.queue.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 6),
+              onReorderItem: (oldIndex, newIndex) => controller.reorderQueue(
+                oldIndex,
+                newIndex,
+                adjustForRemoval: false,
+              ),
               itemBuilder: (context, index) {
                 final track = state.queue[index];
                 final isCurrent = index == state.currentIndex;
 
-                return HoverLiftCard(
-                  selected: isCurrent,
-                  borderRadius: 11,
-                  hoverScale: 1.004,
-                  onTap: () => controller.playAt(index),
-                  child: ListTile(
-                    key: Key('queue-item-$index'),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 2,
-                    ),
-                    leading: CircleAvatar(
-                      radius: 17,
-                      backgroundColor: isCurrent
-                          ? tokens.accent
-                          : tokens.surfaceElevated,
-                      foregroundColor: isCurrent
-                          ? const Color(0xFF0E0F12)
-                          : tokens.textSecondary,
-                      child: Icon(
-                        isCurrent && state.isPlaying
-                            ? Icons.equalizer_rounded
-                            : Icons.music_note_rounded,
-                        size: 18,
+                return Padding(
+                  key: ValueKey<String>('queue-item-${track.key}-$index'),
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: HoverLiftCard(
+                    selected: isCurrent,
+                    borderRadius: 11,
+                    hoverScale: 1.004,
+                    onTap: () => controller.playAt(index),
+                    child: ListTile(
+                      key: Key('queue-item-$index'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 2,
+                      ),
+                      leading: CircleAvatar(
+                        radius: 17,
+                        backgroundColor: isCurrent
+                            ? tokens.accent
+                            : tokens.surfaceElevated,
+                        foregroundColor: isCurrent
+                            ? const Color(0xFF0E0F12)
+                            : tokens.textSecondary,
+                        child: Icon(
+                          isCurrent && state.isPlaying
+                              ? Icons.equalizer_rounded
+                              : Icons.music_note_rounded,
+                          size: 18,
+                        ),
+                      ),
+                      title: Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: isCurrent ? tokens.accent : tokens.textPrimary,
+                          fontWeight: isCurrent
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      subtitle: Text(
+                        track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _SourcePill(source: track.source),
+                          const SizedBox(width: 6),
+                          ReorderableDragStartListener(
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.drag_handle_rounded,
+                                size: 20,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    title: Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: isCurrent ? tokens.accent : tokens.textPrimary,
-                        fontWeight: isCurrent
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    subtitle: Text(
-                      track.artist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                    trailing: _SourcePill(source: track.source),
                   ),
                 );
               },

@@ -1,4 +1,5 @@
 import 'dart:ffi' as ffi;
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -88,8 +89,50 @@ class PooledRustVisualizerService implements VisualizerDspService {
   }
 }
 
+/// Lightweight pure-Dart fallback visualizer service when native Rust `.so` is
+/// absent (e.g., local Android APK built without `cargo-ndk`).
+class _FallbackDartVisualizerService implements VisualizerDspService {
+  _FallbackDartVisualizerService({required this.bandCount});
+
+  @override
+  final int bandCount;
+
+  @override
+  Float32List computeFft(Float32List pcm, int sampleRate) {
+    final out = Float32List(bandCount);
+    if (pcm.isEmpty || sampleRate <= 0) return out;
+    final n = math.min(pcm.length, 256);
+    final start = pcm.length - n;
+    for (var b = 0; b < bandCount; b++) {
+      final freq = 45.0 * math.pow(12000.0 / 45.0, b / math.max(1, bandCount - 1));
+      final omega = 2.0 * math.pi * freq / sampleRate;
+      var re = 0.0;
+      var im = 0.0;
+      for (var i = 0; i < n; i++) {
+        final w = 0.5 - 0.5 * math.cos(2.0 * math.pi * i / (n - 1));
+        final s = pcm[start + i] * w;
+        final a = omega * i;
+        re += s * math.cos(a);
+        im -= s * math.sin(a);
+      }
+      final mag = math.sqrt(re * re + im * im) / (n * 0.085);
+      out[b] = math.pow(mag.clamp(0.0, 1.4), 0.72).toDouble().clamp(0.0, 1.0);
+    }
+    return out;
+  }
+
+  @override
+  Float32List computeRawFft(Float32List pcm, {int? binCount}) =>
+      computeFft(pcm, 44100);
+
+  @override
+  Float32List computeFileFftAt(String filePath, int positionMs) =>
+      Float32List(bandCount);
+}
+
 /// Plugin `dsp:visualizer`: provides [VisualizerDspService] with reversible
-/// native buffer cleanup tracked by [EffectScope].
+/// native buffer cleanup tracked by [EffectScope], falling back gracefully to
+/// pure-Dart DSP if native library is unavailable on mobile.
 class DspVisualizerPlugin implements Plugin {
   DspVisualizerPlugin({RustAudioEngine? engine}) : _injectedEngine = engine;
 
@@ -111,8 +154,21 @@ class DspVisualizerPlugin implements Plugin {
   Future<void> apply(AppContext ctx) async {
     final libraryPath = ctx.configValue<String>('libraryPath');
     final bandCount = ctx.configValue<int>('bandCount', 32)!;
-    final engine =
-        _injectedEngine ?? RustAudioEngine.open(libraryPath: libraryPath);
+    RustAudioEngine? engine;
+    try {
+      engine =
+          _injectedEngine ?? RustAudioEngine.open(libraryPath: libraryPath);
+    } catch (_) {
+      engine = null;
+    }
+
+    if (engine == null) {
+      ctx.provide<VisualizerDspService>(
+        serviceName,
+        _FallbackDartVisualizerService(bandCount: bandCount),
+      );
+      return;
+    }
 
     final service = PooledRustVisualizerService(
       engine: engine,

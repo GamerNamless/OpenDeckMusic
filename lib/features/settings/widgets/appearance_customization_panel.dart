@@ -7,14 +7,18 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/opendeck_logo.dart';
 import '../../../shared/widgets/smooth_animations.dart';
+import 'appearance_studio_window.dart';
+import 'color_wheel_picker.dart';
+import 'interface_tuning_controls.dart';
 
-/// Complete "Внешний вид" customization studio:
-/// - Named Saved Styles gallery (built-in + user-saved)
-/// - Save / Load / Export JSON / Import JSON (clipboard or file)
-/// - Full custom RGB/Hex color pickers for Accent, Secondary, Canvas, Surface, Border, Text
-/// - Continuous UI Scale, Card Radius, Button Radius, Sidebar Width, Glow Intensity, Animation Speed
-/// - FFT visualizer style (Bars / Mirror / Dots) & bar count
+/// Redesigned, eye-friendly "Внешний вид" customization studio:
+/// - Live mini-UI preview reacting immediately to every slider and color
+/// - Visual Style Gallery cards (built-in + user-saved) with Save / Export / Import JSON
+/// - Full custom RGB/HEX color pickers for all 6 theme roles
+/// - Player visuals: Visualizer style (Circular Aura behind cover / Bars / Mirror / Dots), Cover Shape
+/// - Geometry, Density, UI Scale, Border Opacity, Glow Intensity, Sidebar Width, Animation Speed
 class AppearanceCustomizationPanel extends ConsumerStatefulWidget {
   const AppearanceCustomizationPanel({super.key});
 
@@ -36,7 +40,7 @@ class _AppearanceCustomizationPanelState
     ref.read(savedStylesProvider.notifier).saveStyle(name, current);
     ref.read(appLogHubProvider).info('Theme', 'Сохранён стиль: $name');
     if (mounted) {
-      setState(() => _styleStatus = 'Стиль «$name» сохранён в пресеты.');
+      setState(() => _styleStatus = 'Стиль «$name» сохранён в вашу галерею.');
     }
   }
 
@@ -59,7 +63,7 @@ class _AppearanceCustomizationPanelState
     if (mounted) {
       setState(() {
         _styleStatus = savedFile != null
-            ? 'JSON скопирован в буфер и сохранён в $savedFile'
+            ? 'JSON скопирован и сохранён в $savedFile'
             : 'JSON стиля скопирован в буфер обмена.';
       });
     }
@@ -84,7 +88,7 @@ class _AppearanceCustomizationPanelState
       setState(() {
         _styleStatus = ok
             ? 'Стиль успешно загружен и применён!'
-            : 'Не удалось прочитать JSON стиля. Проверьте формат или путь к файлу.';
+            : 'Не удалось прочитать JSON. Проверьте формат или путь к файлу.';
       });
     }
   }
@@ -94,13 +98,12 @@ class _AppearanceCustomizationPanelState
     required Color initial,
     required ValueChanged<Color> onPicked,
   }) async {
-    final chosen = await showDialog<Color?>(
+    final chosen = await showColorWheelDialog(
       context: context,
-      builder: (_) => _ColorPickerDialog(title: title, initial: initial),
+      title: title,
+      initial: initial,
     );
-    if (chosen != null) {
-      onPicked(chosen);
-    }
+    if (chosen != null) onPicked(chosen);
   }
 
   @override
@@ -113,35 +116,140 @@ class _AppearanceCustomizationPanelState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Saved Styles Gallery + Save / Load / Export / Import
+        // 0. Dedicated Separate Appearance Studio Window Launcher
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(tokens.cardRadius),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                tokens.accent.withValues(alpha: 0.24),
+                tokens.accentSecondary.withValues(alpha: 0.14),
+                tokens.surface,
+              ],
+            ),
+            border: Border.all(color: tokens.accent.withValues(alpha: 0.45)),
+          ),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final narrow = box.maxWidth < 460;
+              final headerRow = Row(
+                children: [
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: tokens.accent.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.auto_fix_high_rounded,
+                      color: tokens.accent,
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Отдельный редактор внешнего вида',
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Полная настройка цветов, лучей бита, обложки, скруглений, стекла, шрифтов и стилей с живым предпросмотром.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+              final openBtn = FilledButton.icon(
+                key: const Key('open-appearance-studio-btn'),
+                onPressed: () => openAppearanceStudioWindow(context),
+                icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                label: const Text('Открыть редактор'),
+              );
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [headerRow, const SizedBox(height: 12), openBtn],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: headerRow),
+                  const SizedBox(width: 12),
+                  openBtn,
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 0.5. Live Interactive Mini-Preview Card
+        _LiveThemePreviewBanner(appearance: appearance, tokens: tokens),
+        const SizedBox(height: 12),
+
+        // 1. Visual Styles Gallery + Save / Load / Export / Import
         Card(
           key: const Key('appearance-styles-card'),
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                _SectionHeader(
+                  icon: Icons.auto_awesome_rounded,
+                  title: 'Галерея стилей',
+                  subtitle: 'Применяйте готовые темы или сохраняйте и делитесь своими',
+                  trailing: TextButton.icon(
+                    key: const Key('appearance-reset-btn'),
+                    onPressed: () {
+                      notifier.resetDefaults();
+                      setState(() => _styleStatus = 'Возвращён базовый стиль.');
+                    },
+                    icon: const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: const Text('Сброс'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
                   children: [
-                    Icon(Icons.style_rounded, color: tokens.accent, size: 20),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Стили оформления (сохранить / загрузить)',
-                        style: Theme.of(context).textTheme.titleMedium,
+                    for (final style in savedStyles)
+                      _VisualStyleCard(
+                        style: style,
+                        isActive:
+                            style.settings.accentColor ==
+                                appearance.accentColor &&
+                            style.settings.mode == appearance.mode &&
+                            style.settings.customCanvasColor ==
+                                appearance.customCanvasColor,
+                        onApply: () {
+                          notifier.applySettings(style.settings);
+                          setState(
+                            () => _styleStatus =
+                                'Применён стиль «${style.name}».',
+                          );
+                        },
+                        onDelete: style.isBuiltIn
+                            ? null
+                            : () => ref
+                                  .read(savedStylesProvider.notifier)
+                                  .deleteStyle(style.id),
                       ),
-                    ),
-                    TextButton(
-                      key: const Key('appearance-reset-btn'),
-                      onPressed: () {
-                        notifier.resetDefaults();
-                        setState(() => _styleStatus = 'Сброшено к стандартному стилю.');
-                      },
-                      child: const Text('Сбросить'),
-                    ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -167,37 +275,14 @@ class _AppearanceCustomizationPanelState
                   ],
                 ),
                 if (_styleStatus != null) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 10),
                   Text(
                     _styleStatus!,
                     key: const Key('appearance-style-status'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.accentSecondary,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: tokens.accentSecondary),
                   ),
                 ],
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final style in savedStyles)
-                      _SavedStyleChip(
-                        style: style,
-                        onApply: () {
-                          notifier.applySettings(style.settings);
-                          setState(
-                            () => _styleStatus = 'Применён стиль «${style.name}».',
-                          );
-                        },
-                        onDelete: style.isBuiltIn
-                            ? null
-                            : () => ref
-                                  .read(savedStylesProvider.notifier)
-                                  .deleteStyle(style.id),
-                      ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -205,38 +290,18 @@ class _AppearanceCustomizationPanelState
 
         const SizedBox(height: 12),
 
-        // 2. Colors & Base Palette
+        // 2. Full Color Palette (Circular Color Wheel, no AMOLED switch!)
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'Тема интерфейса',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Настройте любой элемент палитры вручную или выберите готовый акцент.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 10),
-                SegmentedButton<AppThemeMode>(
-                  segments: [
-                    for (final mode in AppThemeMode.values)
-                      ButtonSegment<AppThemeMode>(
-                        value: mode,
-                        label: Text(mode.label),
-                        icon: Icon(
-                          mode == AppThemeMode.dark
-                              ? Icons.dark_mode_outlined
-                              : Icons.contrast_rounded,
-                        ),
-                      ),
-                  ],
-                  selected: {appearance.mode},
-                  onSelectionChanged: (sel) => notifier.setMode(sel.first),
+                const _SectionHeader(
+                  icon: Icons.palette_outlined,
+                  title: 'Цветовая палитра',
+                  subtitle:
+                      'Готовые акценты и круговой выбор любого цвета (HSV)',
                 ),
                 const SizedBox(height: 12),
                 Wrap(
@@ -249,22 +314,20 @@ class _AppearanceCustomizationPanelState
                         selected: appearance.accentId == preset.id,
                         onTap: () {
                           notifier.selectAccentPreset(preset);
-                          ref.read(appLogHubProvider).info(
-                            'Theme',
-                            'Выбрана палитра: ${preset.name}',
-                          );
+                          ref
+                              .read(appLogHubProvider)
+                              .info('Theme', 'Выбрана палитра: ${preset.name}');
                         },
                       ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const Divider(height: 24),
                 Text(
-                  'Точная настройка каждого цвета',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontSize: 13,
-                  ),
+                  'Индивидуальные цвета элементов (круг цвета)',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontSize: 13),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -304,9 +367,19 @@ class _AppearanceCustomizationPanelState
                       label: 'Карточки',
                       color: tokens.surface,
                       onTap: () => _pickColor(
-                        title: 'Поверхность карточек (Surface)',
+                        title: 'Поверхность карточек',
                         initial: tokens.surface,
                         onPicked: (c) => notifier.setCustomColors(surface: c),
+                      ),
+                    ),
+                    _ColorSlotButton(
+                      key: const Key('color-slot-elevated'),
+                      label: 'Панели',
+                      color: tokens.surfaceElevated,
+                      onTap: () => _pickColor(
+                        title: 'Вторичные панели и мини-плеер',
+                        initial: tokens.surfaceElevated,
+                        onPicked: (c) => notifier.setCustomColors(elevated: c),
                       ),
                     ),
                     _ColorSlotButton(
@@ -329,6 +402,17 @@ class _AppearanceCustomizationPanelState
                         onPicked: (c) => notifier.setCustomColors(text: c),
                       ),
                     ),
+                    _ColorSlotButton(
+                      key: const Key('color-slot-secondary-text'),
+                      label: 'Подписи',
+                      color: tokens.textSecondary,
+                      onTap: () => _pickColor(
+                        title: 'Цвет подзаголовков и описаний',
+                        initial: tokens.textSecondary,
+                        onPicked: (c) =>
+                            notifier.setCustomColors(secondaryText: c),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -338,20 +422,106 @@ class _AppearanceCustomizationPanelState
 
         const SizedBox(height: 12),
 
-        // 3. Geometry, Scale, Glow, Animations & FFT
+        // 3. Player & Cover Visuals (without beat visualizer)
         Card(
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                const _SectionHeader(
+                  icon: Icons.album_outlined,
+                  title: 'Плеер и обложка',
+                  subtitle: 'Форма, размер обложки, бейджи и компактность мини-плеера',
+                ),
+                const SizedBox(height: 12),
                 Text(
-                  'Геометрия, масштаб и анимации',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  'Форма обложки в полноэкранном плеере',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final shape in CoverArtShape.values)
+                      ChoiceChip(
+                        key: Key('cover-shape-${shape.name}'),
+                        label: Text(shape.label),
+                        selected: appearance.coverShape == shape,
+                        onSelected: (_) => notifier.setCoverShape(shape),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 10),
+                _LabeledSlider(
+                  label: 'Размер обложки в плеере',
+                  valueText: '${appearance.coverSize.round()} px',
+                  value: appearance.coverSize,
+                  min: 170,
+                  max: 248,
+                  divisions: 13,
+                  onChanged: notifier.setCoverSize,
+                ),
+                _LabeledSlider(
+                  label: 'Высота нижнего мини-плеера',
+                  valueText: '${appearance.miniPlayerHeight.round()} px',
+                  value: appearance.miniPlayerHeight,
+                  min: 50,
+                  max: 76,
+                  divisions: 13,
+                  onChanged: notifier.setMiniPlayerHeight,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Мягкий фоновый градиент (Ambient Glow)'),
+                  subtitle: const Text(
+                    'Деликатная акцентная подсветка верхней области',
+                  ),
+                  value: appearance.ambientGradient,
+                  onChanged: notifier.setAmbientGradient,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Бейджи в углу плеера (Источник, BPM, Год)',
+                  ),
+                  value: appearance.showPlayerBadges,
+                  onChanged: notifier.setShowPlayerBadges,
+                ),
+                SwitchListTile(
+                  key: const Key('appearance-compact-mini-switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ультра-компактный mini-player'),
+                  subtitle: const Text(
+                    'Уменьшенная высота нижней панели (52 px)',
+                  ),
+                  value: appearance.compactMiniPlayer,
+                  onChanged: notifier.setCompactMiniPlayer,
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 4. Geometry, Density, Scale & Motion
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SectionHeader(
+                  icon: Icons.tune_rounded,
+                  title: 'Геометрия, масштаб и анимации',
+                  subtitle: 'Точная подстройка плотности, радиусов и плавности',
+                ),
+                const SizedBox(height: 12),
                 SegmentedButton<UiScalePreset>(
                   key: const Key('appearance-scale-selector'),
+                  showSelectedIcon: false,
                   segments: [
                     for (final preset in UiScalePreset.values)
                       ButtonSegment<UiScalePreset>(
@@ -362,7 +532,25 @@ class _AppearanceCustomizationPanelState
                   selected: {appearance.uiScale},
                   onSelectionChanged: (sel) => notifier.setUiScale(sel.first),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
+                Text(
+                  'Плотность элементов',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final d in UiDensity.values)
+                      ChoiceChip(
+                        label: Text(d.label),
+                        selected: appearance.density == d,
+                        onSelected: (_) => notifier.setDensity(d),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 _LabeledSlider(
                   label: 'Точный масштаб текста',
                   valueText: '${(appearance.uiScaleFactor * 100).round()}%',
@@ -391,6 +579,15 @@ class _AppearanceCustomizationPanelState
                   onChanged: notifier.setButtonRadius,
                 ),
                 _LabeledSlider(
+                  label: 'Контраст рамок карточек',
+                  valueText: '${(appearance.borderOpacity * 100).round()}%',
+                  value: appearance.borderOpacity,
+                  min: 0.0,
+                  max: 1.0,
+                  divisions: 20,
+                  onChanged: notifier.setBorderOpacity,
+                ),
+                _LabeledSlider(
                   label: 'Ширина боковой панели (ПК)',
                   valueText: '${appearance.sidebarWidth.round()} px',
                   value: appearance.sidebarWidth,
@@ -400,7 +597,7 @@ class _AppearanceCustomizationPanelState
                   onChanged: notifier.setSidebarWidth,
                 ),
                 _LabeledSlider(
-                  label: 'Свечение и контраст наведения (Glow)',
+                  label: 'Свечение и Glow-эффекты',
                   valueText: '${(appearance.glowIntensity * 100).round()}%',
                   value: appearance.glowIntensity,
                   min: 0.0,
@@ -426,49 +623,296 @@ class _AppearanceCustomizationPanelState
                     ])
                       ChoiceChip(
                         label: Text(entry.$2),
-                        selected: (appearance.animationScale - entry.$1).abs() < 0.15,
+                        selected:
+                            (appearance.animationScale - entry.$1).abs() < 0.15,
                         onSelected: (_) => notifier.setAnimationScale(entry.$1),
                       ),
                   ],
-                ),
-                const Divider(height: 20),
-                SwitchListTile(
-                  key: const Key('appearance-fft-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('FFT-визуализация в плеере'),
-                  subtitle: const Text('Спектр 60 FPS через Rust DSP'),
-                  value: appearance.showFftVisualizer,
-                  onChanged: notifier.setShowFftVisualizer,
-                ),
-                if (appearance.showFftVisualizer) ...[
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final style in FftVisualizerStyle.values)
-                        ChoiceChip(
-                          key: Key('fft-style-${style.name}'),
-                          label: Text(style.label),
-                          selected: appearance.fftStyle == style,
-                          onSelected: (_) => notifier.setFftStyle(style),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                SwitchListTile(
-                  key: const Key('appearance-compact-mini-switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ультра-компактный mini-player'),
-                  subtitle: const Text('Уменьшенная высота нижней панели (52 px)'),
-                  value: appearance.compactMiniPlayer,
-                  onChanged: notifier.setCompactMiniPlayer,
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        const InterfaceTuningControls(),
       ],
+    );
+  }
+}
+
+class _LiveThemePreviewBanner extends StatelessWidget {
+  const _LiveThemePreviewBanner({
+    required this.appearance,
+    required this.tokens,
+  });
+
+  final AppearanceSettings appearance;
+  final DesignTokens tokens;
+
+  @override
+  Widget build(BuildContext context) {
+    final coverRadius = switch (appearance.coverShape) {
+      CoverArtShape.circle => 999.0,
+      CoverArtShape.square => 4.0,
+      CoverArtShape.rounded => 14.0,
+    };
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(appearance.cardRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            tokens.accent.withValues(alpha: 0.16),
+            tokens.surface,
+            tokens.accentSecondary.withValues(alpha: 0.10),
+          ],
+        ),
+        border: Border.all(
+          color: tokens.borderSubtle.withValues(
+            alpha: appearance.borderOpacity,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: tokens.accent.withValues(
+                      alpha: (0.65 * appearance.glowIntensity).clamp(0.1, 0.9),
+                    ),
+                    width: 2,
+                  ),
+                  boxShadow: appearance.glowIntensity > 0.05
+                      ? [
+                          BoxShadow(
+                            color: tokens.accent.withValues(
+                              alpha: (0.28 * appearance.glowIntensity).clamp(
+                                0.0,
+                                0.5,
+                              ),
+                            ),
+                            blurRadius: 16 * appearance.glowIntensity,
+                          ),
+                        ]
+                      : const [],
+                ),
+              ),
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: tokens.surfaceElevated,
+                  borderRadius: BorderRadius.circular(coverRadius),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: const Center(child: OpenDeckLogo(size: 30)),
+              ),
+            ],
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Предпросмотр стиля в реальном времени',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${appearance.coverShape.label} • '
+                  '${(appearance.uiScaleFactor * 100).round()}% • '
+                  'R=${appearance.cardRadius.round()}px',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: tokens.accent.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(appearance.buttonRadius),
+              border: Border.all(color: tokens.accent.withValues(alpha: 0.7)),
+            ),
+            child: Text(
+              'Акцент',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.accent,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: tokens.accent.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, size: 18, color: tokens.accent),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 1),
+              Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+            ],
+          ),
+        ),
+        ?trailing,
+      ],
+    );
+  }
+}
+
+class _VisualStyleCard extends StatelessWidget {
+  const _VisualStyleCard({
+    required this.style,
+    required this.isActive,
+    required this.onApply,
+    this.onDelete,
+  });
+
+  final SavedUiStyle style;
+  final bool isActive;
+  final VoidCallback onApply;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final s = style.settings;
+    final bg =
+        s.customCanvasColor ??
+        (s.mode == AppThemeMode.amoled
+            ? const Color(0xFF000000)
+            : const Color(0xFF0C0E14));
+    final surf =
+        s.customSurfaceColor ??
+        (s.mode == AppThemeMode.amoled
+            ? const Color(0xFF0C0E14)
+            : const Color(0xFF161923));
+
+    return InkWell(
+      key: Key('saved-style-${style.id}'),
+      onTap: onApply,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        width: 146,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isActive ? s.accentColor : tokens.borderSubtle,
+            width: isActive ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Mini UI bar preview
+            Container(
+              height: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              decoration: BoxDecoration(
+                color: surf,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: [s.accentColor, s.secondaryColor],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Container(
+                      height: 4,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        gradient: LinearGradient(
+                          colors: [s.accentColor, s.secondaryColor],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (onDelete != null) ...[
+                    const SizedBox(width: 4),
+                    InkWell(
+                      onTap: onDelete,
+                      child: const Icon(
+                        Icons.close_rounded,
+                        size: 13,
+                        color: Color(0xFF94A3B8),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              style.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: isActive ? s.accentColor : tokens.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -557,9 +1001,7 @@ class _ColorSlotButton extends StatelessWidget {
               decoration: BoxDecoration(
                 color: color,
                 borderRadius: BorderRadius.circular(5),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.3),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
               ),
             ),
             const SizedBox(width: 7),
@@ -567,78 +1009,9 @@ class _ColorSlotButton extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               colorToHex(color),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                fontFamily: 'Consolas',
-                fontSize: 10.5,
-              ),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(fontFamily: 'Consolas', fontSize: 10.5),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SavedStyleChip extends StatelessWidget {
-  const _SavedStyleChip({
-    required this.style,
-    required this.onApply,
-    this.onDelete,
-  });
-
-  final SavedUiStyle style;
-  final VoidCallback onApply;
-  final VoidCallback? onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return InkWell(
-      key: Key('saved-style-${style.id}'),
-      onTap: onApply,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: tokens.surfaceElevated,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: tokens.borderSubtle),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: LinearGradient(
-                  colors: [
-                    style.settings.accentColor,
-                    style.settings.secondaryColor,
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 7),
-            Text(
-              style.name,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: tokens.textPrimary,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            if (onDelete != null) ...[
-              const SizedBox(width: 4),
-              InkWell(
-                onTap: onDelete,
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 14,
-                  color: tokens.textSecondary,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -668,11 +1041,13 @@ class _AccentPresetChip extends StatelessWidget {
         duration: const Duration(milliseconds: 170),
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         decoration: BoxDecoration(
-          color: tokens.surfaceElevated,
+          color: selected
+              ? preset.primary.withValues(alpha: 0.14)
+              : tokens.surfaceElevated,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: selected ? preset.primary : tokens.borderSubtle,
-            width: selected ? 2 : 1,
+            width: selected ? 1.6 : 1,
           ),
         ),
         child: Row(
@@ -799,193 +1174,6 @@ class _ImportStyleDialogState extends State<_ImportStyleDialog> {
         FilledButton(
           key: const Key('import-style-confirm-btn'),
           onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: const Text('Применить'),
-        ),
-      ],
-    );
-  }
-}
-
-class _ColorPickerDialog extends StatefulWidget {
-  const _ColorPickerDialog({required this.title, required this.initial});
-
-  final String title;
-  final Color initial;
-
-  @override
-  State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
-}
-
-class _ColorPickerDialogState extends State<_ColorPickerDialog> {
-  late int _r;
-  late int _g;
-  late int _b;
-  late final TextEditingController _hexCtrl;
-
-  static const _swatches = <Color>[
-    Color(0xFFFFD646),
-    Color(0xFF1ED760),
-    Color(0xFF8B5CF6),
-    Color(0xFF3B82F6),
-    Color(0xFF06B6D4),
-    Color(0xFF34D399),
-    Color(0xFFF472B6),
-    Color(0xFFFF5A6E),
-    Color(0xFFFF9F43),
-    Color(0xFF38BDF8),
-    Color(0xFF000000),
-    Color(0xFF0E0F12),
-    Color(0xFF12141D),
-    Color(0xFF16181D),
-    Color(0xFF1E2233),
-    Color(0xFF282C36),
-    Color(0xFF9BA1AE),
-    Color(0xFFF5F6F8),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _r = (widget.initial.r * 255).round().clamp(0, 255);
-    _g = (widget.initial.g * 255).round().clamp(0, 255);
-    _b = (widget.initial.b * 255).round().clamp(0, 255);
-    _hexCtrl = TextEditingController(text: colorToHex(_currentColor));
-  }
-
-  @override
-  void dispose() {
-    _hexCtrl.dispose();
-    super.dispose();
-  }
-
-  Color get _currentColor => Color.fromARGB(255, _r, _g, _b);
-
-  void _setColor(Color c) {
-    setState(() {
-      _r = (c.r * 255).round().clamp(0, 255);
-      _g = (c.g * 255).round().clamp(0, 255);
-      _b = (c.b * 255).round().clamp(0, 255);
-      _hexCtrl.text = colorToHex(_currentColor);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: SizedBox(
-        width: 360,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: _currentColor,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.3),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: TextField(
-                      controller: _hexCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'HEX-код (#RRGGBB)',
-                        border: OutlineInputBorder(),
-                      ),
-                      onChanged: (v) {
-                        final parsed = tryParseHexColor(v);
-                        if (parsed != null) {
-                          setState(() {
-                            _r = (parsed.r * 255).round().clamp(0, 255);
-                            _g = (parsed.g * 255).round().clamp(0, 255);
-                            _b = (parsed.b * 255).round().clamp(0, 255);
-                          });
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final sw in _swatches)
-                    InkWell(
-                      onTap: () => _setColor(sw),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          color: sw,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.25),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Slider(
-                value: _r.toDouble(),
-                min: 0,
-                max: 255,
-                activeColor: Colors.redAccent,
-                onChanged: (v) {
-                  setState(() {
-                    _r = v.round();
-                    _hexCtrl.text = colorToHex(_currentColor);
-                  });
-                },
-              ),
-              Slider(
-                value: _g.toDouble(),
-                min: 0,
-                max: 255,
-                activeColor: Colors.greenAccent,
-                onChanged: (v) {
-                  setState(() {
-                    _g = v.round();
-                    _hexCtrl.text = colorToHex(_currentColor);
-                  });
-                },
-              ),
-              Slider(
-                value: _b.toDouble(),
-                min: 0,
-                max: 255,
-                activeColor: Colors.lightBlueAccent,
-                onChanged: (v) {
-                  setState(() {
-                    _b = v.round();
-                    _hexCtrl.text = colorToHex(_currentColor);
-                  });
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(null),
-          child: const Text('Отмена'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_currentColor),
           child: const Text('Применить'),
         ),
       ],

@@ -12,12 +12,73 @@ enum AppThemeMode {
 
 /// Visual styles supported by the 60 FPS Rust FFT visualizer.
 enum FftVisualizerStyle {
+  auraRing('Бит вокруг обложки'),
   bars('Столбцы'),
   mirror('Зеркало'),
   dots('Неон-точки');
 
   const FftVisualizerStyle(this.label);
   final String label;
+}
+
+/// Cover artwork shape inside FullPlayerScreen.
+enum CoverArtShape {
+  rounded('Скруглённая'),
+  circle('Круг / Винил'),
+  square('Квадрат');
+
+  const CoverArtShape(this.label);
+  final String label;
+}
+
+/// Decorative background rendered behind the responsive app shell.
+enum AppBackgroundStyle {
+  aurora('Полярное сияние'),
+  mesh('Неоновый туман'),
+  solid('Однотонный');
+
+  const AppBackgroundStyle(this.label);
+  final String label;
+}
+
+/// Surface treatment for cards, sheets and toolbars.
+enum AppSurfaceStyle {
+  solid('Матовые'),
+  glass('Стекло'),
+  outline('Контурные');
+
+  const AppSurfaceStyle(this.label);
+  final String label;
+}
+
+/// Presentation of the persistent mini-player.
+enum MiniPlayerStyle {
+  floating('Плавающий'),
+  docked('Встроенный');
+
+  const MiniPlayerStyle(this.label);
+  final String label;
+}
+
+/// Layout strategy for the full-screen player on wide screens.
+enum PlayerLayoutStyle {
+  auto('Авто'),
+  split('Широкий'),
+  compact('Компактный');
+
+  const PlayerLayoutStyle(this.label);
+  final String label;
+}
+
+/// Global interface density presets.
+enum UiDensity {
+  compact('Компактная', -1.0),
+  comfortable('Удобная', -0.4),
+  spacious('Свободная', 0.2);
+
+  const UiDensity(this.label, this.visualOffset);
+  final String label;
+  final double visualOffset;
 }
 
 /// Design tokens exposed through [ThemeExtension] and provided by `ui:theme_*` plugins.
@@ -34,13 +95,27 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     required this.accent,
     required this.accentSecondary,
     required this.miniPlayerHeight,
-    this.cardRadius = 13,
+    this.cardRadius = 14,
     this.buttonRadius = 11,
-    this.sidebarWidth = 180,
-    this.glowIntensity = 1.0,
+    this.sidebarWidth = 186,
+    this.glowIntensity = 0.85,
     this.animationScale = 1.0,
-    this.fftStyle = FftVisualizerStyle.bars,
+    this.fftStyle = FftVisualizerStyle.auraRing,
     this.fftBarCount = 32,
+    this.coverShape = CoverArtShape.rounded,
+    this.ambientGradient = true,
+    this.borderOpacity = 0.85,
+    this.density = UiDensity.compact,
+    this.fftSensitivity = 1.25,
+    this.coverSize = 212.0,
+    this.coverBounce = true,
+    this.showPlayerBadges = true,
+    this.showTrackTags = true,
+    this.glassOpacity = 0.85,
+    this.backgroundStyle = AppBackgroundStyle.aurora,
+    this.surfaceStyle = AppSurfaceStyle.glass,
+    this.miniPlayerStyle = MiniPlayerStyle.floating,
+    this.playerLayoutStyle = PlayerLayoutStyle.auto,
   });
 
   final Color canvas;
@@ -60,6 +135,20 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
   final double animationScale;
   final FftVisualizerStyle fftStyle;
   final int fftBarCount;
+  final CoverArtShape coverShape;
+  final bool ambientGradient;
+  final double borderOpacity;
+  final UiDensity density;
+  final double fftSensitivity;
+  final double coverSize;
+  final bool coverBounce;
+  final bool showPlayerBadges;
+  final bool showTrackTags;
+  final double glassOpacity;
+  final AppBackgroundStyle backgroundStyle;
+  final AppSurfaceStyle surfaceStyle;
+  final MiniPlayerStyle miniPlayerStyle;
+  final PlayerLayoutStyle playerLayoutStyle;
 
   static const dark = DesignTokens(
     canvas: Color(0xFF0E0F12),
@@ -106,6 +195,20 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
     double? animationScale,
     FftVisualizerStyle? fftStyle,
     int? fftBarCount,
+    CoverArtShape? coverShape,
+    bool? ambientGradient,
+    double? borderOpacity,
+    UiDensity? density,
+    double? fftSensitivity,
+    double? coverSize,
+    bool? coverBounce,
+    bool? showPlayerBadges,
+    bool? showTrackTags,
+    double? glassOpacity,
+    AppBackgroundStyle? backgroundStyle,
+    AppSurfaceStyle? surfaceStyle,
+    MiniPlayerStyle? miniPlayerStyle,
+    PlayerLayoutStyle? playerLayoutStyle,
   }) {
     return DesignTokens(
       canvas: canvas ?? this.canvas,
@@ -125,6 +228,20 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
       animationScale: animationScale ?? this.animationScale,
       fftStyle: fftStyle ?? this.fftStyle,
       fftBarCount: fftBarCount ?? this.fftBarCount,
+      coverShape: coverShape ?? this.coverShape,
+      ambientGradient: ambientGradient ?? this.ambientGradient,
+      borderOpacity: borderOpacity ?? this.borderOpacity,
+      density: density ?? this.density,
+      fftSensitivity: fftSensitivity ?? this.fftSensitivity,
+      coverSize: coverSize ?? this.coverSize,
+      coverBounce: coverBounce ?? this.coverBounce,
+      showPlayerBadges: showPlayerBadges ?? this.showPlayerBadges,
+      showTrackTags: showTrackTags ?? this.showTrackTags,
+      glassOpacity: glassOpacity ?? this.glassOpacity,
+      backgroundStyle: backgroundStyle ?? this.backgroundStyle,
+      surfaceStyle: surfaceStyle ?? this.surfaceStyle,
+      miniPlayerStyle: miniPlayerStyle ?? this.miniPlayerStyle,
+      playerLayoutStyle: playerLayoutStyle ?? this.playerLayoutStyle,
     );
   }
 
@@ -151,6 +268,21 @@ class DesignTokens extends ThemeExtension<DesignTokens> {
           animationScale + (other.animationScale - animationScale) * t,
       fftStyle: t < 0.5 ? fftStyle : other.fftStyle,
       fftBarCount: t < 0.5 ? fftBarCount : other.fftBarCount,
+      coverShape: t < 0.5 ? coverShape : other.coverShape,
+      ambientGradient: t < 0.5 ? ambientGradient : other.ambientGradient,
+      borderOpacity: borderOpacity + (other.borderOpacity - borderOpacity) * t,
+      density: t < 0.5 ? density : other.density,
+      fftSensitivity:
+          fftSensitivity + (other.fftSensitivity - fftSensitivity) * t,
+      coverSize: coverSize + (other.coverSize - coverSize) * t,
+      coverBounce: t < 0.5 ? coverBounce : other.coverBounce,
+      showPlayerBadges: t < 0.5 ? showPlayerBadges : other.showPlayerBadges,
+      showTrackTags: t < 0.5 ? showTrackTags : other.showTrackTags,
+      glassOpacity: glassOpacity + (other.glassOpacity - glassOpacity) * t,
+      backgroundStyle: t < 0.5 ? backgroundStyle : other.backgroundStyle,
+      surfaceStyle: t < 0.5 ? surfaceStyle : other.surfaceStyle,
+      miniPlayerStyle: t < 0.5 ? miniPlayerStyle : other.miniPlayerStyle,
+      playerLayoutStyle: t < 0.5 ? playerLayoutStyle : other.playerLayoutStyle,
     );
   }
 }
@@ -192,26 +324,49 @@ class DarkUiThemeService implements UiThemeService {
       onSecondary: const Color(0xFF0A0B0D),
       surface: tokens.surface,
       onSurface: tokens.textPrimary,
+      onSurfaceVariant: tokens.textSecondary,
+      surfaceContainer: tokens.surface,
+      surfaceContainerLow: tokens.surfaceGlass,
+      surfaceContainerHigh: tokens.surfaceElevated,
       surfaceContainerHighest: tokens.surfaceElevated,
       outline: tokens.borderSubtle,
       outlineVariant: tokens.borderSubtle,
     );
 
+    final effectiveBorder = tokens.borderSubtle.withValues(
+      alpha: tokens.borderOpacity.clamp(0.0, 1.0),
+    );
+    final densityOffset = tokens.density.visualOffset;
+    final cardColor = switch (tokens.surfaceStyle) {
+      AppSurfaceStyle.solid => tokens.surface,
+      AppSurfaceStyle.glass => tokens.surfaceGlass,
+      AppSurfaceStyle.outline => tokens.surface.withValues(alpha: 0.28),
+    };
+    final controlColor = switch (tokens.surfaceStyle) {
+      AppSurfaceStyle.solid => tokens.surface,
+      AppSurfaceStyle.glass => tokens.surfaceGlass,
+      AppSurfaceStyle.outline => Colors.transparent,
+    };
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
-      visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
+      visualDensity: VisualDensity(
+        horizontal: densityOffset,
+        vertical: densityOffset,
+      ),
       colorScheme: colorScheme,
       scaffoldBackgroundColor: tokens.canvas,
       canvasColor: tokens.canvas,
-      dividerColor: tokens.borderSubtle,
+      dividerColor: effectiveBorder,
       extensions: [tokens],
       appBarTheme: AppBarTheme(
-        backgroundColor: tokens.canvas,
-        foregroundColor: tokens.textPrimary,
-        toolbarHeight: 50,
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        foregroundColor: tokens.textPrimary,
+        toolbarHeight: 50,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: tokens.textPrimary,
@@ -221,23 +376,89 @@ class DarkUiThemeService implements UiThemeService {
         ),
       ),
       cardTheme: CardThemeData(
-        color: tokens.surface,
-        elevation: 0,
+        color: cardColor,
+        surfaceTintColor: Colors.transparent,
+        elevation: tokens.surfaceStyle == AppSurfaceStyle.glass ? 1 : 0,
+        shadowColor: Colors.black.withValues(
+          alpha: (0.34 * tokens.glowIntensity.clamp(0.0, 1.0)),
+        ),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(tokens.cardRadius),
-          side: BorderSide(color: tokens.borderSubtle, width: 1),
+          side: BorderSide(
+            color: tokens.surfaceStyle == AppSurfaceStyle.outline
+                ? tokens.accent.withValues(alpha: 0.22)
+                : effectiveBorder,
+            width: tokens.surfaceStyle == AppSurfaceStyle.outline ? 1.2 : 1,
+          ),
         ),
       ),
       chipTheme: ChipThemeData(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        showCheckmark: false,
+        backgroundColor: controlColor,
+        selectedColor: tokens.accent.withValues(alpha: 0.18),
+        secondarySelectedColor: tokens.accent.withValues(alpha: 0.18),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-        labelStyle: TextStyle(fontSize: 12, color: tokens.textPrimary),
+        iconTheme: IconThemeData(size: 16, color: tokens.accent),
+        labelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: tokens.textPrimary,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: tokens.accent,
+        ),
+        side: WidgetStateBorderSide.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          return BorderSide(
+            color: selected
+                ? tokens.accent.withValues(alpha: 0.75)
+                : effectiveBorder,
+            width: selected ? 1.2 : 1.0,
+          );
+        }),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(
             (tokens.buttonRadius - 1).clamp(4.0, 24.0),
           ),
-          side: BorderSide(color: tokens.borderSubtle),
+        ),
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        activeTrackColor: tokens.accent,
+        inactiveTrackColor: effectiveBorder,
+        thumbColor: tokens.accent,
+        overlayColor: tokens.accent.withValues(alpha: 0.16),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? tokens.accent.withValues(alpha: 0.18)
+                : controlColor;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? tokens.accent
+                : tokens.textPrimary;
+          }),
+          side: WidgetStateProperty.resolveWith((states) {
+            return BorderSide(
+              color: states.contains(WidgetState.selected)
+                  ? tokens.accent.withValues(alpha: 0.7)
+                  : effectiveBorder,
+            );
+          }),
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(tokens.buttonRadius),
+            ),
+          ),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -249,6 +470,7 @@ class DarkUiThemeService implements UiThemeService {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          side: BorderSide(color: effectiveBorder),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(tokens.buttonRadius),
           ),
@@ -256,18 +478,48 @@ class DarkUiThemeService implements UiThemeService {
       ),
       inputDecorationTheme: InputDecorationTheme(
         isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        filled: true,
+        fillColor: controlColor,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 12,
+        ),
         hintStyle: TextStyle(fontSize: 13, color: tokens.textSecondary),
+        prefixIconColor: tokens.textSecondary,
+        suffixIconColor: tokens.textSecondary,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 2),
+          borderSide: BorderSide(color: effectiveBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 2),
+          borderSide: BorderSide(color: effectiveBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 2),
+          borderSide: BorderSide(color: tokens.accent, width: 1.4),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 2),
+          borderSide: const BorderSide(color: Color(0xFFFF6B6B)),
+        ),
       ),
-      listTileTheme: const ListTileThemeData(
+      listTileTheme: ListTileThemeData(
         dense: true,
-        visualDensity: VisualDensity(horizontal: -1, vertical: -1),
+        visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
         minVerticalPadding: 4,
+        iconColor: tokens.textSecondary,
+        textColor: tokens.textPrimary,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 60,
-        backgroundColor: tokens.surface,
-        indicatorColor: tokens.accent.withValues(alpha: 0.16),
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        indicatorColor: tokens.accent.withValues(alpha: 0.18),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return IconThemeData(
@@ -285,8 +537,11 @@ class DarkUiThemeService implements UiThemeService {
         }),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: tokens.surface,
-        indicatorColor: tokens.accent.withValues(alpha: 0.16),
+        backgroundColor: Colors.transparent,
+        indicatorColor: tokens.accent.withValues(alpha: 0.18),
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 3),
+        ),
         selectedIconTheme: IconThemeData(color: tokens.accent, size: 20),
         unselectedIconTheme: IconThemeData(
           color: tokens.textSecondary,
@@ -303,12 +558,114 @@ class DarkUiThemeService implements UiThemeService {
           fontSize: 12.5,
         ),
       ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: tokens.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.cardRadius + 8),
+          side: BorderSide(color: effectiveBorder),
+        ),
+        titleTextStyle: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+        ),
+        contentTextStyle: TextStyle(
+          color: tokens.textSecondary,
+          fontSize: 13.5,
+          height: 1.4,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: tokens.surfaceElevated,
+        modalBackgroundColor: tokens.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        showDragHandle: true,
+        dragHandleColor: tokens.textSecondary.withValues(alpha: 0.45),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+          side: BorderSide(color: effectiveBorder),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: tokens.surfaceElevated,
+        contentTextStyle: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.buttonRadius + 4),
+          side: BorderSide(color: effectiveBorder),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: tokens.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
+          side: BorderSide(color: effectiveBorder),
+        ),
+      ),
+      dividerTheme: DividerThemeData(
+        color: effectiveBorder,
+        thickness: 1,
+        space: 1,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: tokens.accent,
+        linearTrackColor: effectiveBorder,
+        circularTrackColor: effectiveBorder,
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(4),
+        radius: const Radius.circular(8),
+        thumbColor: WidgetStatePropertyAll(
+          tokens.textSecondary.withValues(alpha: 0.35),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: tokens.surfaceElevated,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: effectiveBorder),
+        ),
+        textStyle: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          textStyle: const TextStyle(fontWeight: FontWeight.w600),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.buttonRadius),
+          ),
+        ),
+      ),
       textTheme: TextTheme(
+        displaySmall: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 32,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -1.0,
+          height: 1.08,
+        ),
         headlineMedium: TextStyle(
           color: tokens.textPrimary,
           fontSize: 22,
           fontWeight: FontWeight.w700,
           letterSpacing: -0.5,
+        ),
+        headlineSmall: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
         ),
         titleLarge: TextStyle(
           color: tokens.textPrimary,
@@ -321,6 +678,16 @@ class DarkUiThemeService implements UiThemeService {
           fontSize: 14.5,
           fontWeight: FontWeight.w600,
         ),
+        titleSmall: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+        bodyLarge: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 15,
+          height: 1.4,
+        ),
         bodyMedium: TextStyle(
           color: tokens.textPrimary,
           fontSize: 13.5,
@@ -330,6 +697,16 @@ class DarkUiThemeService implements UiThemeService {
           color: tokens.textSecondary,
           fontSize: 12,
           height: 1.3,
+        ),
+        labelLarge: TextStyle(
+          color: tokens.textPrimary,
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+        ),
+        labelMedium: TextStyle(
+          color: tokens.textSecondary,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
         ),
       ),
     );

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:audio_session/audio_session.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
@@ -78,9 +80,17 @@ class DirectMediaKitPlayerService implements PlayerService {
   void setSkipCallbacks({
     Future<void> Function()? onSkipNext,
     Future<void> Function()? onSkipPrevious,
+    Future<void> Function()? onToggleShuffle,
+    Future<void> Function()? onCycleRepeat,
   }) {
     // Desktop hardware media keys can be hooked here if desired.
   }
+
+  @override
+  void syncMediaControlModes({
+    required bool shuffleEnabled,
+    required MediaControlRepeatMode repeatMode,
+  }) {}
 
   @override
   Future<void> playTrack(Track track, PlaybackSource source) async {
@@ -95,10 +105,12 @@ class DirectMediaKitPlayerService implements PlayerService {
       case PreviewStreamSource(:final previewUrl):
         await play(previewUrl);
       case ExternalConnectSource(:final externalUri):
+        await stop();
         _emitError(
           'Полный трек Spotify требует Spotify Connect ($externalUri).',
         );
       case UnavailablePlaybackSource(:final reason):
+        await stop();
         _emitError(reason);
     }
   }
@@ -120,10 +132,7 @@ class DirectMediaKitPlayerService implements PlayerService {
     try {
       await _player.setVolume(_volume * 100.0);
       await _player.open(
-        mk.Media(
-          uri.toString(),
-          httpHeaders: headers.isEmpty ? null : headers,
-        ),
+        mk.Media(uri.toString(), httpHeaders: headers.isEmpty ? null : headers),
         play: true,
       );
       await _player.play();
@@ -269,10 +278,7 @@ class DirectMediaKitPlayerService implements PlayerService {
                 ? PlaybackStatus.completed
                 : PlaybackStatus.paused);
       _emit(
-        _snapshot.copyWith(
-          status: nextStatus,
-          duration: _fallbackDuration(),
-        ),
+        _snapshot.copyWith(status: nextStatus, duration: _fallbackDuration()),
       );
     }
   }
@@ -337,16 +343,70 @@ class DirectMediaKitPlayerService implements PlayerService {
   }
 }
 
+AudioServiceRepeatMode toAudioServiceRepeatMode(MediaControlRepeatMode mode) {
+  return switch (mode) {
+    MediaControlRepeatMode.off => AudioServiceRepeatMode.none,
+    MediaControlRepeatMode.all => AudioServiceRepeatMode.all,
+    MediaControlRepeatMode.one => AudioServiceRepeatMode.one,
+  };
+}
+
+const Set<MediaAction> mediaNotificationSystemActions = <MediaAction>{
+  MediaAction.seek,
+  MediaAction.seekForward,
+  MediaAction.seekBackward,
+};
+
+/// Compact (collapsed) Android notification shows previous / play-pause / next.
+const List<int> mediaNotificationCompactIndices = <int>[1, 2, 3];
+
+/// Notification actions in the order used by the Android compact layout:
+/// shuffle, previous, play/pause, next, repeat.
+List<MediaControl> buildMediaNotificationControls({
+  required bool playing,
+  required bool shuffleEnabled,
+  required MediaControlRepeatMode repeatMode,
+}) {
+  final repeatLabel = switch (repeatMode) {
+    MediaControlRepeatMode.off => 'Повтор: выкл',
+    MediaControlRepeatMode.all => 'Повтор: очередь',
+    MediaControlRepeatMode.one => 'Повтор: трек',
+  };
+  final repeatIcon = switch (repeatMode) {
+    MediaControlRepeatMode.off => 'drawable/ic_repeat_off',
+    MediaControlRepeatMode.all => 'drawable/ic_repeat',
+    MediaControlRepeatMode.one => 'drawable/ic_repeat_one',
+  };
+  return <MediaControl>[
+    MediaControl.custom(
+      androidIcon: shuffleEnabled
+          ? 'drawable/ic_shuffle'
+          : 'drawable/ic_shuffle_off',
+      label: shuffleEnabled ? 'Перемешивание: вкл' : 'Перемешивание: выкл',
+      name: 'toggleShuffle',
+    ),
+    MediaControl.skipToPrevious,
+    if (playing) MediaControl.pause else MediaControl.play,
+    MediaControl.skipToNext,
+    MediaControl.custom(
+      androidIcon: repeatIcon,
+      label: repeatLabel,
+      name: 'cycleRepeat',
+    ),
+  ];
+}
+
 /// `audio_service` background handler bridging [AudioPlayer] to OS notifications,
 /// lockscreen controls, and hardware media buttons (Android / iOS / macOS).
 class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
   OpenDeckAudioHandler(this._player) {
+    _subscriptions.add(_player.playbackEventStream.listen(_broadcastState));
     _subscriptions.add(
-      _player.playbackEventStream.listen(_broadcastState),
+      _player.playingStream.listen(
+        (_) => _broadcastState(_player.playbackEvent),
+      ),
     );
-    _subscriptions.add(
-      _player.playingStream.listen((_) => _broadcastState(_player.playbackEvent)),
-    );
+    _subscriptions.add(_player.durationStream.listen(_onDurationChanged));
   }
 
   final AudioPlayer _player;
@@ -354,6 +414,27 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> Function()? onSkipNext;
   Future<void> Function()? onSkipPrevious;
+  Future<void> Function()? onToggleShuffle;
+  Future<void> Function()? onCycleRepeat;
+  bool _shuffleEnabled = false;
+  MediaControlRepeatMode _repeatMode = MediaControlRepeatMode.off;
+
+  void updatePlaybackModes({
+    required bool shuffleEnabled,
+    required MediaControlRepeatMode repeatMode,
+  }) {
+    _shuffleEnabled = shuffleEnabled;
+    _repeatMode = repeatMode;
+    _broadcastState(_player.playbackEvent);
+  }
+
+  void _onDurationChanged(Duration? duration) {
+    if (duration == null || duration <= Duration.zero) return;
+    final current = mediaItem.value;
+    if (current == null || current.duration == duration) return;
+    // The Android seek bar is shown only when MediaItem.duration is known.
+    mediaItem.add(current.copyWith(duration: duration));
+  }
 
   void updateCurrentMediaItem(Track track) {
     mediaItem.add(
@@ -388,6 +469,22 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> skipToPrevious() async => onSkipPrevious?.call();
 
   @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    switch (name) {
+      case 'toggleShuffle':
+        await onToggleShuffle?.call();
+        return null;
+      case 'cycleRepeat':
+        await onCycleRepeat?.call();
+        return null;
+    }
+    return super.customAction(name, extras);
+  }
+
+  @override
   Future<void> stop() async {
     await _player.stop();
     await super.stop();
@@ -402,20 +499,18 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
 
   void _broadcastState(PlaybackEvent event) {
     final playing = _player.playing;
+    final controls = buildMediaNotificationControls(
+      playing: playing,
+      shuffleEnabled: _shuffleEnabled,
+      repeatMode: _repeatMode,
+    );
     playbackState.add(
       playbackState.value.copyWith(
-        controls: [
-          MediaControl.skipToPrevious,
-          if (playing) MediaControl.pause else MediaControl.play,
-          MediaControl.stop,
-          MediaControl.skipToNext,
-        ],
-        systemActions: const {
-          MediaAction.seek,
-          MediaAction.seekForward,
-          MediaAction.seekBackward,
-        },
-        androidCompactActionIndices: const [0, 1, 3],
+        controls: controls,
+        systemActions: mediaNotificationSystemActions,
+        // Expanded notification shows all five actions; compact shows the
+        // standard previous / play-pause / next triplet.
+        androidCompactActionIndices: mediaNotificationCompactIndices,
         processingState: const {
           ProcessingState.idle: AudioProcessingState.idle,
           ProcessingState.loading: AudioProcessingState.loading,
@@ -427,8 +522,134 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
+        repeatMode: toAudioServiceRepeatMode(_repeatMode),
+        shuffleMode: _shuffleEnabled
+            ? AudioServiceShuffleMode.all
+            : AudioServiceShuffleMode.none,
       ),
     );
+  }
+}
+
+/// Lightweight local HTTP streaming relay (`127.0.0.1`) using Dart's native
+/// `dart:io` [HttpClient] so Android ExoPlayer never fails with `(0) Source error`
+/// on Yandex / YouTube signed URLs, cross-protocol redirects, or custom headers.
+class LocalHttpStreamRelay {
+  HttpServer? _server;
+  final HttpClient _client = HttpClient()
+    ..autoUncompress = false
+    ..connectionTimeout = const Duration(seconds: 15);
+  final Map<String, ({Uri target, Map<String, String> headers})> _routes = {};
+  final math.Random _random = math.Random.secure();
+
+  Future<Uri> register(Uri target, Map<String, String> headers) async {
+    _server ??= await _startServer();
+    // Unguessable capability URL: other apps on the device must not be able to
+    // reuse the user's signed upstream stream by guessing a sequential id.
+    final id = List<String>.generate(
+      16,
+      (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    // Keep only the last few routes in memory
+    if (_routes.length > 8) {
+      _routes.remove(_routes.keys.first);
+    }
+    _routes[id] = (target: target, headers: Map<String, String>.from(headers));
+
+    // Hint file extension so ExoPlayer selects the exact extractor immediately.
+    final pathLower = target.path.toLowerCase();
+    final ext = pathLower.endsWith('.m4a') || pathLower.endsWith('.mp4')
+        ? 'm4a'
+        : (pathLower.endsWith('.ogg') || pathLower.endsWith('.opus'))
+        ? 'ogg'
+        : (pathLower.endsWith('.flac') ? 'flac' : 'mp3');
+
+    return Uri.parse('http://127.0.0.1:${_server!.port}/stream/$id.$ext');
+  }
+
+  Future<HttpServer> _startServer() async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(_handleRequest);
+    return server;
+  }
+
+  Future<void> _handleRequest(HttpRequest req) async {
+    final segments = req.uri.pathSegments;
+    if (segments.length < 2 || segments.first != 'stream') {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+      return;
+    }
+    final id = segments[1].split('.').first;
+    final entry = _routes[id];
+    if (entry == null) {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+      return;
+    }
+
+    try {
+      final isHeadRequest = req.method == 'HEAD';
+      final upstreamReq = isHeadRequest
+          ? await _client.headUrl(entry.target)
+          : await _client.getUrl(entry.target);
+      upstreamReq.followRedirects = true;
+      upstreamReq.maxRedirects = 8;
+
+      entry.headers.forEach((k, v) {
+        if (k.toLowerCase() != 'host') {
+          upstreamReq.headers.set(k, v);
+        }
+      });
+      final rangeHeader = req.headers.value(HttpHeaders.rangeHeader);
+      if (rangeHeader != null && rangeHeader.isNotEmpty) {
+        upstreamReq.headers.set(HttpHeaders.rangeHeader, rangeHeader);
+      }
+
+      final upstreamResp = await upstreamReq.close();
+      req.response.statusCode = upstreamResp.statusCode;
+
+      final ct = upstreamResp.headers.value(HttpHeaders.contentTypeHeader);
+      if (ct != null && ct.isNotEmpty && !ct.contains('octet-stream')) {
+        req.response.headers.set(HttpHeaders.contentTypeHeader, ct);
+      } else {
+        req.response.headers.set(HttpHeaders.contentTypeHeader, 'audio/mpeg');
+      }
+      if (upstreamResp.contentLength >= 0) {
+        req.response.contentLength = upstreamResp.contentLength;
+      }
+      final acceptRanges = upstreamResp.headers.value(
+        HttpHeaders.acceptRangesHeader,
+      );
+      if (acceptRanges != null) {
+        req.response.headers.set(HttpHeaders.acceptRangesHeader, acceptRanges);
+      }
+      final contentRange = upstreamResp.headers.value(
+        HttpHeaders.contentRangeHeader,
+      );
+      if (contentRange != null) {
+        req.response.headers.set(HttpHeaders.contentRangeHeader, contentRange);
+      }
+
+      if (isHeadRequest) {
+        await upstreamResp.drain<void>();
+      } else {
+        await req.response.addStream(upstreamResp);
+      }
+      await req.response.close();
+    } catch (_) {
+      try {
+        req.response.statusCode = HttpStatus.badGateway;
+        await req.response.close();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> dispose() async {
+    _routes.clear();
+    _client.close(force: true);
+    await _server?.close(force: true);
+    _server = null;
   }
 }
 
@@ -441,11 +662,20 @@ class AudioServicePlayerService implements PlayerService {
       _player.bufferedPositionStream.listen((_) => _emitState()),
     );
     _subscriptions.add(_player.durationStream.listen((_) => _emitState()));
+    _subscriptions.add(_player.errorStream.listen(_onPlayerStreamError));
   }
 
   static Future<AudioServicePlayerService> create({
     bool enableBackgroundService = true,
   }) async {
+    // Music apps need the media AudioAttributes + audio focus so calls,
+    // headphones and other apps can pause/duck playback correctly.
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+    } catch (_) {
+      // Audio-session configuration is unavailable on some test/CI hosts.
+    }
     final player = AudioPlayer();
     OpenDeckAudioHandler? handler;
     if (enableBackgroundService) {
@@ -455,8 +685,9 @@ class AudioServicePlayerService implements PlayerService {
           config: const AudioServiceConfig(
             androidNotificationChannelId: 'org.opendeck.music.playback',
             androidNotificationChannelName: 'OpenDeck Music Playback',
-            androidNotificationOngoing: true,
-            androidStopForegroundOnPause: true,
+            androidNotificationIcon: 'drawable/ic_stat_opendeck',
+            androidNotificationOngoing: false,
+            androidStopForegroundOnPause: false,
           ),
         );
       } catch (_) {
@@ -468,6 +699,7 @@ class AudioServicePlayerService implements PlayerService {
 
   final AudioPlayer _player;
   final OpenDeckAudioHandler? _handler;
+  final LocalHttpStreamRelay _streamRelay = LocalHttpStreamRelay();
   final StreamController<PlayerSnapshot> _stateController =
       StreamController<PlayerSnapshot>.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -478,6 +710,12 @@ class AudioServicePlayerService implements PlayerService {
   double _speed = 1.0;
   String? _stickyError;
   bool _disposed = false;
+  int _sourceGeneration = 0;
+  Uri? _activeStreamUri;
+  Map<String, String> _activeStreamHeaders = const <String, String>{};
+  bool _relayActive = false;
+  bool _relayFallbackAttempted = false;
+  bool _relayFallbackInProgress = false;
 
   @override
   Duration get currentPosition => _player.position;
@@ -498,9 +736,24 @@ class AudioServicePlayerService implements PlayerService {
   void setSkipCallbacks({
     Future<void> Function()? onSkipNext,
     Future<void> Function()? onSkipPrevious,
+    Future<void> Function()? onToggleShuffle,
+    Future<void> Function()? onCycleRepeat,
   }) {
     _handler?.onSkipNext = onSkipNext;
     _handler?.onSkipPrevious = onSkipPrevious;
+    _handler?.onToggleShuffle = onToggleShuffle;
+    _handler?.onCycleRepeat = onCycleRepeat;
+  }
+
+  @override
+  void syncMediaControlModes({
+    required bool shuffleEnabled,
+    required MediaControlRepeatMode repeatMode,
+  }) {
+    _handler?.updatePlaybackModes(
+      shuffleEnabled: shuffleEnabled,
+      repeatMode: repeatMode,
+    );
   }
 
   @override
@@ -527,26 +780,60 @@ class AudioServicePlayerService implements PlayerService {
 
   @override
   Future<void> play(Uri uri, {Map<String, String> headers = const {}}) async {
+    if (_disposed) return;
+    final generation = ++_sourceGeneration;
+    _activeStreamUri = uri;
+    _activeStreamHeaders = Map<String, String>.unmodifiable(headers);
+    _relayActive = false;
+    _relayFallbackAttempted = false;
+    _relayFallbackInProgress = false;
     _stickyError = null;
+    final bool isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+    // On Android, Yandex/YouTube signed streams often trigger ExoPlayer
+    // `(0) Source error` due to custom headers, TLS/HTTP redirects, or missing
+    // MIME/extension hints. Try direct first, then automatically relay through
+    // Dart's native HttpClient loopback stream (live progressive streaming!).
     try {
       await _player.setAudioSource(
         AudioSource.uri(uri, headers: headers.isEmpty ? null : headers),
       );
-      // Do NOT await `_player.play()`: in just_audio it resolves only when stopped/paused.
-      unawaited(_player.play());
-    } catch (error) {
-      _emitError('Не удалось воспроизвести поток: $error');
+      if (_disposed || generation != _sourceGeneration) return;
+      unawaited(_playSafely(generation));
+      return;
+    } catch (directError) {
+      if (_disposed || generation != _sourceGeneration) return;
+      if (!isAndroid || (uri.scheme != 'http' && uri.scheme != 'https')) {
+        _emitError(
+          'Не удалось воспроизвести поток: ${_describePlaybackError(directError)}',
+        );
+        return;
+      }
     }
+
+    await _startRelayFallback(generation, uri, headers);
   }
 
   @override
   Future<void> playFile(String filePath) async {
+    if (_disposed) return;
+    final generation = ++_sourceGeneration;
+    _activeStreamUri = null;
+    _activeStreamHeaders = const <String, String>{};
+    _relayActive = false;
+    _relayFallbackAttempted = false;
+    _relayFallbackInProgress = false;
     _stickyError = null;
     try {
       await _player.setFilePath(filePath);
-      unawaited(_player.play());
+      if (_disposed || generation != _sourceGeneration) return;
+      unawaited(_playSafely(generation));
     } catch (error) {
-      _emitError('Не удалось открыть локальный файл: $error');
+      if (_disposed || generation != _sourceGeneration) return;
+      _emitError(
+        'Не удалось открыть локальный файл: ${_describePlaybackError(error)}',
+      );
     }
   }
 
@@ -555,8 +842,9 @@ class AudioServicePlayerService implements PlayerService {
 
   @override
   Future<void> resume() async {
+    if (_disposed) return;
     _stickyError = null;
-    unawaited(_player.play());
+    unawaited(_playSafely(_sourceGeneration));
   }
 
   @override
@@ -575,7 +863,17 @@ class AudioServicePlayerService implements PlayerService {
   }
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    if (_disposed) return;
+    // Invalidate any in-flight direct->relay retry for the stopped track.
+    _sourceGeneration++;
+    _activeStreamUri = null;
+    _activeStreamHeaders = const <String, String>{};
+    _relayActive = false;
+    _relayFallbackAttempted = false;
+    _relayFallbackInProgress = false;
+    await _player.stop();
+  }
 
   @override
   Future<void> dispose() async {
@@ -585,6 +883,7 @@ class AudioServicePlayerService implements PlayerService {
       await sub.cancel();
     }
     _subscriptions.clear();
+    await _streamRelay.dispose();
     await _handler?.disposeHandler();
     await _player.dispose();
     await _stateController.close();
@@ -614,7 +913,8 @@ class AudioServicePlayerService implements PlayerService {
       status: status,
       position: _player.position,
       bufferedPosition: _player.bufferedPosition,
-      duration: _player.duration ??
+      duration:
+          _player.duration ??
           (_currentTrack?.durationMs != null
               ? Duration(milliseconds: _currentTrack!.durationMs!)
               : Duration.zero),
@@ -622,6 +922,83 @@ class AudioServicePlayerService implements PlayerService {
       errorMessage: _stickyError,
     );
     _stateController.add(_snapshot);
+  }
+
+  Future<void> _playSafely(int generation) async {
+    try {
+      await _player.play();
+    } catch (error) {
+      if (_disposed || generation != _sourceGeneration) return;
+      _handlePlaybackFailure(error);
+    }
+  }
+
+  Future<void> _startRelayFallback(
+    int generation,
+    Uri uri,
+    Map<String, String> headers,
+  ) async {
+    if (_disposed ||
+        generation != _sourceGeneration ||
+        _relayFallbackAttempted) {
+      return;
+    }
+    _relayFallbackAttempted = true;
+    _relayFallbackInProgress = true;
+    try {
+      final relayUri = await _streamRelay.register(uri, headers);
+      if (_disposed || generation != _sourceGeneration) return;
+      await _player.setAudioSource(AudioSource.uri(relayUri));
+      if (_disposed || generation != _sourceGeneration) return;
+      _relayActive = true;
+      _relayFallbackInProgress = false;
+      unawaited(_playSafely(generation));
+    } catch (relayError) {
+      if (_disposed || generation != _sourceGeneration) return;
+      _relayFallbackInProgress = false;
+      _relayActive = false;
+      _emitError(
+        'Не удалось воспроизвести поток: ${_describePlaybackError(relayError)}',
+      );
+    }
+  }
+
+  void _onPlayerStreamError(PlayerException error) {
+    if (_disposed || _relayFallbackInProgress) return;
+    _handlePlaybackFailure(error);
+  }
+
+  void _handlePlaybackFailure(Object error) {
+    if (_disposed) return;
+    final uri = _activeStreamUri;
+    final canRetryOnAndroid =
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        !_relayFallbackAttempted &&
+        !_relayActive;
+    if (canRetryOnAndroid) {
+      // ExoPlayer reports most failures asynchronously via errorStream, after
+      // setAudioSource() already returned. Retry through the loopback relay
+      // here as well, not only for synchronous load exceptions.
+      unawaited(
+        _startRelayFallback(_sourceGeneration, uri, _activeStreamHeaders),
+      );
+      return;
+    }
+    _emitError(
+      'Не удалось воспроизвести поток: ${_describePlaybackError(error)}',
+    );
+  }
+
+  static String _describePlaybackError(Object error) {
+    if (error is PlayerException) {
+      final message = error.message;
+      if (message != null && message.trim().isNotEmpty) return message;
+      return 'код ${error.code}';
+    }
+    return error.toString();
   }
 
   void _emitError(String message) {
