@@ -13,7 +13,6 @@ import 'core/system/backup_scheduler_plugin.dart';
 import 'core/system/cache_manager_plugin.dart';
 import 'core/update/system_update_plugin.dart';
 import 'features/player/playback_session.dart';
-import 'features/settings/widgets/onboarding_dialog.dart';
 import 'features/wave/playlist_preferences.dart';
 
 Future<void> main() async {
@@ -84,7 +83,6 @@ Future<void> main() async {
         allowAutoUpdateCheckProvider.overrideWithValue(true),
         allowAutoTempCleanProvider.overrideWithValue(true),
         allowAutoBackupProvider.overrideWithValue(true),
-        allowOnboardingProvider.overrideWithValue(true),
         playbackSessionStoreProvider.overrideWithValue(sessionStore),
         if (pluginPreferencesFile != null)
           pluginPreferencesFileProvider.overrideWith(

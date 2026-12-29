@@ -403,9 +403,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           if (Platform.isWindows)
             IconButton(
               key: const Key('settings-hide-to-tray-btn'),
-              tooltip: 'Свернуть в трей (работа в фоне)',
+              tooltip: 'Скрыть в трей (работа в фоне)',
               onPressed: bgNotifier.hideToTray,
-              icon: const Icon(Icons.minimize_rounded, size: 20),
+              icon: const Icon(Icons.visibility_off_outlined, size: 20),
             ),
           Padding(
             padding: const EdgeInsets.only(right: 12),

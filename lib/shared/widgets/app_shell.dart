@@ -1,16 +1,12 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/plugins/plugin_catalog.dart';
-import '../../core/system/background_mode.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/system_update_plugin.dart';
 import '../../core/update/update_installer.dart';
-import '../../features/settings/widgets/onboarding_dialog.dart';
 import '../../features/settings/widgets/update_dialog.dart';
 import 'app_backdrop.dart';
 import 'mini_player_bar.dart';
@@ -94,16 +90,6 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   String? _dismissedVersion;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        maybeShowOnboardingDialog(context, ref);
-      }
-    });
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -445,7 +431,7 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           if (extended)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Row(
                 children: [
                   Container(
@@ -472,27 +458,6 @@ class _DesktopSidebar extends StatelessWidget {
                           ?.copyWith(fontSize: 10.5),
                     ),
                   ),
-                  if (Platform.isWindows)
-                    Consumer(
-                      builder: (context, ref, _) => IconButton(
-                        key: const Key('sidebar-hide-to-tray'),
-                        tooltip: 'Свернуть в трей',
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 28,
-                          height: 28,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: () => ref
-                            .read(backgroundModeProvider.notifier)
-                            .hideToTray(),
-                        icon: Icon(
-                          Icons.minimize_rounded,
-                          size: 16,
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ),
                 ],
               ),
             ),

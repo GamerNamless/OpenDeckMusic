@@ -85,11 +85,15 @@ void FlutterWindow::ApplyWindowIcons() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
   HINSTANCE hinst = GetModuleHandle(nullptr);
+  const int big_cx = (std::max)(48, GetSystemMetrics(SM_CXICON));
+  const int big_cy = (std::max)(48, GetSystemMetrics(SM_CYICON));
+  const int small_cx = (std::max)(16, GetSystemMetrics(SM_CXSMICON));
+  const int small_cy = (std::max)(16, GetSystemMetrics(SM_CYSMICON));
   app_icon_big_ = static_cast<HICON>(LoadImageW(
-      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 48, 48,
+      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, big_cx, big_cy,
       LR_DEFAULTCOLOR));
   app_icon_small_ = static_cast<HICON>(LoadImageW(
-      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, 16, 16,
+      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, small_cx, small_cy,
       LR_DEFAULTCOLOR));
   if (app_icon_big_) {
     SendMessageW(hwnd, WM_SETICON, ICON_BIG,
@@ -294,13 +298,21 @@ bool FlutterWindow::EnsureTrayIcon() {
     KillTimer(hwnd, kTrayRetryTimerId);
     return true;
   }
+  // Recover from stale shell slot (e.g. after fast restart/crash).
+  Shell_NotifyIconW(NIM_DELETE, &tray_icon_data_);
+  if (Shell_NotifyIconW(NIM_ADD, &tray_icon_data_)) {
+    tray_icon_added_ = true;
+    tray_retry_count_ = 0;
+    KillTimer(hwnd, kTrayRetryTimerId);
+    return true;
+  }
   return false;
 }
 
 void FlutterWindow::ScheduleTrayRetry() {
   HWND hwnd = GetHandle();
   if (!hwnd || tray_icon_added_) return;
-  SetTimer(hwnd, kTrayRetryTimerId, 2000, nullptr);
+  SetTimer(hwnd, kTrayRetryTimerId, 1000, nullptr);
 }
 
 void FlutterWindow::RemoveTrayIcon() {
@@ -313,10 +325,7 @@ void FlutterWindow::HideWindowToTray() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
   if (!EnsureTrayIcon()) {
-    // Do NOT strand user with a hidden window if shell tray icon failed!
     ScheduleTrayRetry();
-    ShowWindow(hwnd, SW_MINIMIZE);
-    return;
   }
   ShowWindow(hwnd, SW_HIDE);
 
@@ -328,7 +337,7 @@ void FlutterWindow::HideWindowToTray() {
     wcsncpy_s(balloon.szInfoTitle, L"OpenDeck Music", _TRUNCATE);
     wcsncpy_s(
         balloon.szInfo,
-        L"\u0421\u0432\u0451\u0440\u043d\u0443\u0442\u043e \u0432 \u0442\u0440\u0435\u0439. \u041b\u041a\u041c \u2014 \u043c\u0438\u043d\u0438-\u043f\u043b\u0435\u0435\u0440, \u041f\u041a\u041c \u2014 \u043c\u0435\u043d\u044e.",
+        L"\u0421\u043a\u0440\u044b\u0442\u043e \u0432 \u0442\u0440\u0435\u0439 (\u0441\u0442\u0440\u0435\u043b\u043e\u0447\u043a\u0430 ^). \u041b\u041a\u041c \u2014 \u043c\u0438\u043d\u0438-\u043f\u043b\u0435\u0435\u0440, \u041f\u041a\u041c \u2014 \u043c\u0435\u043d\u044e.",
         _TRUNCATE);
     Shell_NotifyIconW(NIM_MODIFY, &balloon);
   }
@@ -411,7 +420,10 @@ void FlutterWindow::ToggleTrayPopup() {
   const int margin = MulDiv(12, dpi, 96);
 
   int x = cursor.x - w / 2;
-  int y = mi.rcWork.bottom - h - margin;
+  const int bottom_offset = (mi.rcWork.bottom == mi.rcMonitor.bottom)
+                                ? MulDiv(48, dpi, 96) + margin
+                                : margin;
+  int y = mi.rcWork.bottom - h - bottom_offset;
   if (x + w > mi.rcWork.right - margin) x = mi.rcWork.right - w - margin;
   if (x < mi.rcWork.left + margin) x = mi.rcWork.left + margin;
   if (y < mi.rcWork.top + margin) y = mi.rcWork.top + margin;
@@ -729,17 +741,12 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
     g.FillRectangle(&whiteBrush, 132.5f * s, 108.0f * s, 2.5f * s, 12.0f * s);
 
     // Mute speaker glyph
-    Gdiplus::PointF spk[4] = {{166.0f * s, 111.0f * s},
-                              {170.0f * s, 111.0f * s},
-                              {175.0f * s, 106.5f * s},
-                              {175.0f * s, 121.5f * s}};
     Gdiplus::PointF spkPoly[6] = {{165.5f * s, 111.0f * s},
                                   {169.5f * s, 111.0f * s},
                                   {174.5f * s, 106.5f * s},
                                   {174.5f * s, 121.5f * s},
                                   {169.5f * s, 117.0f * s},
                                   {165.5f * s, 117.0f * s}};
-    (void)spk;
     g.FillPolygon(&whiteBrush, spkPoly, 6);
     if (is_muted_) {
       Gdiplus::Pen mp(Gdiplus::Color(255, 248, 113, 113), 1.8f * s);

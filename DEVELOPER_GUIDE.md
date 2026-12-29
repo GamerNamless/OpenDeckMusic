@@ -355,8 +355,8 @@ dart test plugins/music_source_youtube/test plugins/music_source_spotify/test
 
 ## 11. Что нового в v2.0.0
 
-- **Windows-трей и Neon Glass мини-плеер** (`windows/runner/flutter_window.*`): `TaskbarCreated` после перезапуска Explorer, retry-таймер `NIM_ADD`, защита от скрытия без иконки, debounce `WM_ACTIVATE`, контекстное меню ПКМ, кнопка Mute, карточка 380×152, кнопка скрытия в футере сайдбара и фикс потери обновлений в `PlayerController._pushToStreamerOverlay()`.
+- **Windows-трей и Neon Glass мини-плеер** (`windows/runner/flutter_window.*`): `TaskbarCreated` после перезапуска Explorer, retry-таймер `NIM_ADD` с восстановлением слота, скрытие окна (`SW_HIDE`) строго в системный трей (`^`), debounce `WM_ACTIVATE`, учёт автоскрытия панели задач, контекстное меню ПКМ, кнопка Mute, карточка 380×152 и фикс потери обновлений в `PlayerController._pushToStreamerOverlay()`.
 - **Новые модули ядра**: `system:hotkeys` (Win32 `RegisterHotKey` + легенда в Настройках) и `integration:discord_rpc` (pure-Dart IPC для Discord Desktop без падений в офлайне).
 - **Единый прокси для источников**: `system:network_proxy` экспортирует `system:http_client_factory`, монтируется раньше источников в YAML и при изменении настроек автоматически перезагружает `yandex` / `spotify` / `youtube_music`.
 - **Звук и кэш**: аппаратный `AndroidEqualizer` + `AndroidLoudnessEnhancer`, плавный кроссфейд `0–10 сек`, реальный дисковый кэш обложек `DiskCoverCache`.
-- **Коллекция и UX**: добавление онлайн-радио (`http/https`, `M3U`, `PLS`), копирование плейлиста в локальный за 1 клик и лёгкий диалог первого запуска (`allowOnboardingProvider`).
+- **Коллекция и UX**: добавление онлайн-радио (`http/https`, `M3U`, `PLS`) и копирование плейлиста в локальный за 1 клик. По умолчанию всегда запускается стиль «OpenDeck Неон» без стартового окна выбора темы.
