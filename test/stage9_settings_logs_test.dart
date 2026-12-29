@@ -446,8 +446,8 @@ plugins:
           findsOneWidget,
         );
 
-        // 3. Switch to General tab -> verify UI scale selector & compact default work live.
-        await tester.tap(find.byKey(const Key('settings-tab-general')));
+        // 3. Switch to Appearance tab -> verify UI scale selector & compact default work live.
+        await tester.tap(find.byKey(const Key('settings-tab-appearance')));
         await tester.pumpAndSettle();
         final scaleSelector = find.byKey(
           const Key('appearance-scale-selector'),

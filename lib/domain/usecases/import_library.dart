@@ -49,25 +49,32 @@ class ImportLibraryUseCase {
       targetCacheDir: targetCacheDirectory,
     );
 
+    // Validate & decrypt encrypted tokens BEFORE mutating Isar so an invalid
+    // passphrase fails atomically without leaving partial database changes.
+    Map<String, Map<String, dynamic>>? decryptedTokens;
+    final tokenEnvelope = bundle.encryptedTokensEnvelope;
+    if (tokenEnvelope != null &&
+        passphrase != null &&
+        passphrase.trim().isNotEmpty) {
+      decryptedTokens = TokenBackupCrypto.decryptSessions(
+        envelope: tokenEnvelope,
+        passphrase: passphrase,
+      );
+    }
+
     await _isar.importJsonBundle(
       tracks: bundle.tracks,
       playlists: bundle.playlists,
       likes: bundle.likes,
       newCacheDir: targetCacheDirectory.path,
+      requireExistingLocalFile: true,
     );
 
     var tokensRestored = 0;
-    final tokenEnvelope = bundle.encryptedTokensEnvelope;
-    if (tokenEnvelope != null &&
-        passphrase != null &&
-        passphrase.trim().isNotEmpty) {
+    if (decryptedTokens != null) {
       final vault = _context.tryGet<TokenVault>(TokenVault.serviceName);
       if (vault != null) {
-        final decrypted = TokenBackupCrypto.decryptSessions(
-          envelope: tokenEnvelope,
-          passphrase: passphrase,
-        );
-        for (final entry in decrypted.entries) {
+        for (final entry in decryptedTokens.entries) {
           await vault.saveSession(entry.key, AuthSession.fromJson(entry.value));
           tokensRestored++;
         }

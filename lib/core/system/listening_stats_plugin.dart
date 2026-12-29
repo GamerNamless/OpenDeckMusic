@@ -138,8 +138,13 @@ class ListeningStatsService {
   final ValueNotifier<ListeningStatsState> state;
 
   String? _lastRecordedTrackKey;
+  int? _lastRecordedSessionId;
   DateTime? _lastRecordedAt;
+  Future<void>? _loadFuture;
+  Future<void> _persistChain = Future<void>.value();
   bool _disposed = false;
+
+  bool get isDisposed => _disposed;
 
   Future<File?> _resolveFile() async {
     if (storageFileProvider != null) return storageFileProvider!();
@@ -151,7 +156,11 @@ class ListeningStatsService {
     }
   }
 
-  Future<void> load() async {
+  Future<void> load() {
+    return _loadFuture ??= _loadImpl();
+  }
+
+  Future<void> _loadImpl() async {
     final file = await _resolveFile();
     if (file == null || !file.existsSync() || _disposed) return;
     try {
@@ -166,16 +175,24 @@ class ListeningStatsService {
     Track track, {
     int listenedSeconds = 0,
     bool force = false,
+    int? playSessionId,
   }) async {
+    if (_loadFuture != null) await _loadFuture;
     if (_disposed) return;
     final now = DateTime.now();
-    if (!force &&
-        _lastRecordedTrackKey == track.key &&
-        _lastRecordedAt != null &&
-        now.difference(_lastRecordedAt!).inSeconds < 60) {
-      return;
+    if (!force) {
+      if (playSessionId != null && _lastRecordedSessionId == playSessionId) {
+        return;
+      }
+      if (playSessionId == null &&
+          _lastRecordedTrackKey == track.key &&
+          _lastRecordedAt != null &&
+          now.difference(_lastRecordedAt!).inSeconds < 60) {
+        return;
+      }
     }
     _lastRecordedTrackKey = track.key;
+    _lastRecordedSessionId = playSessionId;
     _lastRecordedAt = now;
 
     final prev = state.value;
@@ -213,21 +230,49 @@ class ListeningStatsService {
     await _persist(next);
   }
 
+  /// Accumulates additional listening seconds for the active play session
+  /// without inflating `totalPlays`.
+  Future<void> addListeningSeconds(int deltaSeconds) async {
+    if (deltaSeconds <= 0) return;
+    if (_loadFuture != null) await _loadFuture;
+    if (_disposed) return;
+    final prev = state.value;
+    final next = ListeningStatsState(
+      totalPlays: prev.totalPlays,
+      totalSeconds: prev.totalSeconds + deltaSeconds.clamp(0, 60),
+      recent: prev.recent,
+      artistCounts: prev.artistCounts,
+      sourceCounts: prev.sourceCounts,
+    );
+    state.value = next;
+    await _persist(next);
+  }
+
   Future<void> clear() async {
+    if (_loadFuture != null) await _loadFuture;
     if (_disposed) return;
     const empty = ListeningStatsState();
     state.value = empty;
     _lastRecordedTrackKey = null;
+    _lastRecordedSessionId = null;
     _lastRecordedAt = null;
     await _persist(empty);
   }
 
-  Future<void> _persist(ListeningStatsState snapshot) async {
-    final file = await _resolveFile();
-    if (file == null) return;
-    try {
-      await file.writeAsString(jsonEncode(snapshot.toJson()), flush: true);
-    } catch (_) {}
+  Future<void> _persist(ListeningStatsState snapshot) {
+    final encoded = jsonEncode(snapshot.toJson());
+    _persistChain = _persistChain.then((_) async {
+      if (_disposed) return;
+      final file = await _resolveFile();
+      if (file == null) return;
+      try {
+        await file.parent.create(recursive: true);
+        final tmp = File('${file.path}.tmp');
+        await tmp.writeAsString(encoded, flush: true);
+        await tmp.rename(file.path);
+      } catch (_) {}
+    });
+    return _persistChain;
   }
 
   Future<void> dispose() async {
@@ -275,6 +320,7 @@ final listeningStatsStorageProvider = Provider<Future<File?> Function()?>(
 );
 
 class ListeningStatsController extends Notifier<ListeningStatsState> {
+  ListeningStatsService? _boundService;
   ValueListenable<ListeningStatsState>? _bound;
   VoidCallback? _listener;
 
@@ -287,21 +333,31 @@ class ListeningStatsController extends Notifier<ListeningStatsState> {
         ?.context
         .tryGet<ListeningStatsService>(ListeningStatsService.serviceName);
     _unbind();
-    if (service == null) return const ListeningStatsState();
+    if (service == null || service.isDisposed) {
+      return const ListeningStatsState();
+    }
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) state = service.state.value;
+      if (ref.mounted && !service.isDisposed) state = service.state.value;
     };
     _bound!.addListener(_listener!);
     return service.state.value;
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 
   Future<void> clear() async {

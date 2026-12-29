@@ -78,7 +78,7 @@ class _CacheManagerCardState extends ConsumerState<CacheManagerCard> {
           ],
         ),
       );
-      if (ok != true) return;
+      if (ok != true || !mounted) return;
     }
 
     await ref
@@ -548,6 +548,14 @@ class _NetworkPolicyCardState extends ConsumerState<NetworkPolicyCard> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    ref.listen<String>(
+      networkPolicyControllerProvider.select((s) => s.proxyUrl),
+      (prev, next) {
+        if (next != _proxyCtrl.text.trim()) {
+          _proxyCtrl.text = next;
+        }
+      },
+    );
     final state = ref.watch(networkPolicyControllerProvider);
     final kernelCtrl = ref.read(kernelProvider.notifier);
     if (!_synced) {

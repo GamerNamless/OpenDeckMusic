@@ -129,8 +129,8 @@ class UpdateChecker {
   static const currentAppVersion = AppVersion(
     major: 2,
     minor: 0,
-    patch: 0,
-    buildNumber: 29,
+    patch: 1,
+    buildNumber: 30,
   );
 
   final String repositorySlug;
@@ -174,7 +174,17 @@ class UpdateChecker {
         );
       }
 
-      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! Map<String, dynamic>) {
+        return UpdateCheckResult(
+          status: UpdateStatus.error,
+          currentVersion: currentVersion,
+          message: 'Некорректный формат ответа GitHub API.',
+        );
+      }
+      final json = decoded;
       final tagName = (json['tag_name'] as String?) ?? '';
       final latest = AppVersion.tryParse(tagName);
       if (latest == null) {
@@ -262,12 +272,31 @@ class UpdateChecker {
       TargetPlatform.linux => const ['.appimage', '.tar.gz', '.deb'],
       _ => const <String>[],
     };
-    final platformHints = switch (_platform) {
-      TargetPlatform.android => const ['android'],
-      TargetPlatform.windows => const ['windows', 'win64', 'win'],
-      TargetPlatform.macOS => const ['macos', 'darwin', 'osx'],
-      TargetPlatform.linux => const ['linux'],
-      _ => const <String>[],
+    final platformPattern = switch (_platform) {
+      TargetPlatform.android => RegExp(r'(?:^|[^a-z0-9])android(?:$|[^a-z0-9])'),
+      TargetPlatform.windows => RegExp(
+        r'(?:^|[^a-z0-9])(windows|win64|win32|win)(?:$|[^a-z0-9])',
+      ),
+      TargetPlatform.macOS => RegExp(
+        r'(?:^|[^a-z0-9])(macos|darwin|osx|mac)(?:$|[^a-z0-9])',
+      ),
+      TargetPlatform.linux => RegExp(r'(?:^|[^a-z0-9])linux(?:$|[^a-z0-9])'),
+      _ => null,
+    };
+    final otherPlatformPattern = switch (_platform) {
+      TargetPlatform.android => RegExp(
+        r'(?:^|[^a-z0-9])(windows|win64|win32|win|macos|darwin|osx|linux)(?:$|[^a-z0-9])',
+      ),
+      TargetPlatform.windows => RegExp(
+        r'(?:^|[^a-z0-9])(android|macos|darwin|osx|linux)(?:$|[^a-z0-9])',
+      ),
+      TargetPlatform.macOS => RegExp(
+        r'(?:^|[^a-z0-9])(android|windows|win64|win32|win|linux)(?:$|[^a-z0-9])',
+      ),
+      TargetPlatform.linux => RegExp(
+        r'(?:^|[^a-z0-9])(android|windows|win64|win32|win|macos|darwin|osx)(?:$|[^a-z0-9])',
+      ),
+      _ => null,
     };
 
     _SelectedAsset? parseAsset(Map<String, dynamic> asset) {
@@ -296,22 +325,27 @@ class UpdateChecker {
     }
 
     final assetList = assets.whereType<Map<String, dynamic>>().toList();
-    // Pass 1: match both platform name hint AND preferred extension (avoids
-    // macOS matching Windows .zip when both are present).
-    for (final ext in preferredExtensions) {
-      for (final asset in assetList) {
-        final name = ((asset['name'] as String?) ?? '').toLowerCase();
-        if (name.endsWith(ext) && platformHints.any(name.contains)) {
-          final parsed = parseAsset(asset);
-          if (parsed != null) return parsed;
+    // Pass 1: match both token-delimited platform hint AND preferred extension
+    // (avoids e.g. `darwin` matching `win` or macOS picking Windows `.zip`).
+    if (platformPattern != null) {
+      for (final ext in preferredExtensions) {
+        for (final asset in assetList) {
+          final name = ((asset['name'] as String?) ?? '').toLowerCase();
+          if (name.endsWith(ext) && platformPattern.hasMatch(name)) {
+            final parsed = parseAsset(asset);
+            if (parsed != null) return parsed;
+          }
         }
       }
     }
-    // Pass 2: fallback to extension-only for custom release asset names.
+    // Pass 2: fallback to extension-only for generic release asset names while
+    // never selecting an archive explicitly tagged for a different OS.
     for (final ext in preferredExtensions) {
       for (final asset in assetList) {
         final name = ((asset['name'] as String?) ?? '').toLowerCase();
-        if (name.endsWith(ext)) {
+        if (name.endsWith(ext) &&
+            (otherPlatformPattern == null ||
+                !otherPlatformPattern.hasMatch(name))) {
           final parsed = parseAsset(asset);
           if (parsed != null) return parsed;
         }

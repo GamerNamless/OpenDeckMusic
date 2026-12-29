@@ -102,30 +102,35 @@ class WaveFeedState {
 class WaveFeedController extends Notifier<WaveFeedState> {
   String _lastAuthSignature = '';
   int _generation = 0;
+  int _openPlaylistGen = 0;
+
+  void _handleAuthStatuses(List<AuthServiceStatus>? statuses) {
+    if (statuses == null) return;
+    final connectedIds =
+        statuses.where((s) => s.isConnected).map((s) => s.sourceId).toList()
+          ..sort();
+    final signature = connectedIds.join(',');
+    if (signature == _lastAuthSignature) return;
+    _lastAuthSignature = signature;
+    final hasAnyRemote = statuses.any(
+      (s) => s.isConnected && !s.isLocalOnly,
+    );
+    if (hasAnyRemote || connectedIds.isNotEmpty) {
+      Future<void>.microtask(() {
+        if (ref.mounted) {
+          unawaited(refreshFeed());
+        }
+      });
+    }
+  }
 
   @override
   WaveFeedState build() {
-    final authAsync = ref.watch(authControllerProvider);
-    final statuses = authAsync.value;
-    if (statuses != null) {
-      final connectedIds =
-          statuses.where((s) => s.isConnected).map((s) => s.sourceId).toList()
-            ..sort();
-      final signature = connectedIds.join(',');
-      if (signature != _lastAuthSignature) {
-        _lastAuthSignature = signature;
-        final hasAnyRemote = statuses.any(
-          (s) => s.isConnected && !s.isLocalOnly,
-        );
-        if (hasAnyRemote || connectedIds.isNotEmpty) {
-          Future<void>.microtask(() {
-            if (ref.mounted) {
-              unawaited(refreshFeed());
-            }
-          });
-        }
-      }
-    }
+    ref.listen<AsyncValue<List<AuthServiceStatus>>>(
+      authControllerProvider,
+      (_, next) => _handleAuthStatuses(next.value),
+    );
+    _handleAuthStatuses(ref.read(authControllerProvider).value);
     return const WaveFeedState();
   }
 
@@ -153,10 +158,12 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       if (!ref.mounted || gen != _generation) return;
 
       if (sources.isEmpty) {
+        final customPlaylists = await _loadCustomPlaylists();
+        if (!ref.mounted || gen != _generation) return;
         state = state.copyWith(
           waveTracks: const <Track>[],
           likedTracks: const <Track>[],
-          playlists: const <Playlist>[],
+          playlists: List<Playlist>.unmodifiable(customPlaylists),
           isLoading: false,
           isLoadingLiked: false,
           hasLoadedOnce: true,
@@ -585,13 +592,116 @@ class WaveFeedController extends Notifier<WaveFeedState> {
     }
   }
 
+  static CachedTrack _mergeTrackForIsar(
+    Track track,
+    CachedTrack? existing,
+  ) {
+    final next = CachedTrack.fromEntity(track);
+    if (existing != null) {
+      if ((next.localPath == null || next.localPath!.isEmpty) &&
+          existing.localPath != null &&
+          existing.localPath!.isNotEmpty) {
+        next.localPath = existing.localPath;
+      }
+      next.bpm ??= existing.bpm;
+      next.streamUrl ??= existing.streamUrl;
+      if (next.tags.isEmpty && existing.tags.isNotEmpty) {
+        next.tags = existing.tags;
+      }
+    }
+    return next;
+  }
+
+  /// Batch-adds [tracks] to a custom Isar playlist in a single write pass.
+  Future<void> addTracksToPlaylist(
+    Playlist playlist,
+    List<Track> tracks,
+  ) async {
+    if (tracks.isEmpty) return;
+    if (playlist.source != 'custom') {
+      for (final t in tracks) {
+        await addTrackToPlaylist(playlist, t);
+      }
+      return;
+    }
+    final logHub = ref.read(appLogHubProvider);
+    try {
+      final isar = await ref.read(isarServiceProvider.future);
+      final toUpsert = <CachedTrack>[];
+      for (final t in tracks) {
+        final existingTrack = await isar.getTrack(t.source, t.sourceId);
+        toUpsert.add(_mergeTrackForIsar(t, existingTrack));
+      }
+      await isar.upsertTracks(toUpsert);
+      final key = 'custom:${playlist.id}';
+      final existing = isar.getPlaylistByKeySync(key);
+      if (existing == null) return;
+      final nextKeys = List<String>.from(existing.trackKeys);
+      final seen = nextKeys.toSet();
+      String? firstCover = existing.coverUrl;
+      for (final t in tracks) {
+        if (seen.add(t.key)) {
+          nextKeys.add(t.key);
+        }
+        firstCover ??= t.coverUrl;
+      }
+      existing
+        ..trackKeys = nextKeys
+        ..coverUrl = firstCover
+        ..updatedAt = DateTime.now().toUtc();
+      isar.upsertPlaylistSync(existing);
+
+      logHub.info(
+        'Playlist:custom',
+        'Добавлено ${tracks.length} трек(ов) в "${playlist.name}" (${nextKeys.length} всего)',
+      );
+      if (!ref.mounted) return;
+      final updatedList = [
+        for (final pl in state.playlists)
+          if (pl.source == 'custom' && pl.id == playlist.id)
+            Playlist(
+              id: pl.id,
+              source: pl.source,
+              name: pl.name,
+              description: '${nextKeys.length} треков',
+              coverUrl: pl.coverUrl ?? firstCover,
+            )
+          else
+            pl,
+      ];
+      state = state.copyWith(
+        playlists: List<Playlist>.unmodifiable(updatedList),
+      );
+      if (state.selectedPlaylist?.source == 'custom' &&
+          state.selectedPlaylist?.id == playlist.id) {
+        await openPlaylist(playlist);
+      }
+    } catch (error, stack) {
+      logHub.error(
+        'Playlist',
+        'Ошибка пакетного добавления в "${playlist.name}"',
+        error: error,
+        stackTrace: stack,
+      );
+      if (ref.mounted) {
+        state = state.copyWith(
+          errors: List<String>.unmodifiable([
+            ...state.errors,
+            'Не удалось добавить в "${playlist.name}": $error',
+          ]),
+        );
+      }
+    }
+  }
+
   /// Adds [track] to a custom Isar playlist or a user-owned Yandex Music playlist.
   Future<void> addTrackToPlaylist(Playlist playlist, Track track) async {
     final logHub = ref.read(appLogHubProvider);
     try {
       if (playlist.source == 'custom') {
         final isar = await ref.read(isarServiceProvider.future);
-        isar.upsertTrackSync(CachedTrack.fromEntity(track));
+        final prevTrack = await isar.getTrack(track.source, track.sourceId);
+        isar.upsertTrackSync(_mergeTrackForIsar(track, prevTrack));
         final key = 'custom:${playlist.id}';
         final existing = isar.getPlaylistByKeySync(key);
         if (existing == null) return;
@@ -643,6 +753,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
             'Playlist:yandex',
             'Добавлен "${track.title}" в облачный плейлист "${playlist.name}"',
           );
+          if (!ref.mounted) return;
           if (state.selectedPlaylist?.id == playlist.id) {
             await openPlaylist(playlist);
           }
@@ -715,10 +826,19 @@ class WaveFeedController extends Notifier<WaveFeedState> {
   }
 
   Future<void> openPlaylist(Playlist playlist) async {
+    final openGen = ++_openPlaylistGen;
+    if (playlist.source == 'smart') {
+      state = state.copyWith(
+        selectedPlaylist: playlist,
+        isLoadingPlaylist: false,
+      );
+      return;
+    }
     state = state.copyWith(selectedPlaylist: playlist, isLoadingPlaylist: true);
     try {
       if (playlist.source == 'custom') {
         final isar = await ref.read(isarServiceProvider.future);
+        if (!ref.mounted || openGen != _openPlaylistGen) return;
         final rec = isar.getPlaylistByKeySync('custom:${playlist.id}');
         final tracks = rec == null
             ? const <Track>[]
@@ -726,7 +846,6 @@ class WaveFeedController extends Notifier<WaveFeedState> {
                   .getTracksByKeysSync(rec.trackKeys)
                   .map((c) => c.toEntity(validateLocalPath: true))
                   .toList();
-        if (!ref.mounted) return;
         state = state.copyWith(
           selectedPlaylist: Playlist(
             id: playlist.id,
@@ -742,16 +861,17 @@ class WaveFeedController extends Notifier<WaveFeedState> {
       }
 
       final runtime = await ref.read(kernelProvider.future);
+      if (!ref.mounted || openGen != _openPlaylistGen) return;
       final source = MusicSourceCatalog(runtime.context)
           .findById(playlist.source);
-      if (source == null || !ref.mounted) {
+      if (source == null) {
         state = state.copyWith(isLoadingPlaylist: false);
         return;
       }
       final full = await source.getPlaylist(playlist.id);
-      if (!ref.mounted) return;
+      if (!ref.mounted || openGen != _openPlaylistGen) return;
       final offlineCache = await _readOfflineCache();
-      if (!ref.mounted) return;
+      if (!ref.mounted || openGen != _openPlaylistGen) return;
       final mergedTracks = List<Track>.unmodifiable(
         full.tracks.map((track) => _mergeOfflineTrack(track, offlineCache)),
       );
@@ -773,7 +893,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
         isLoadingPlaylist: false,
       );
     } catch (error, stack) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || openGen != _openPlaylistGen) return;
       ref
           .read(appLogHubProvider)
           .error(
@@ -793,6 +913,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
   }
 
   void closePlaylist() {
+    _openPlaylistGen++;
     state = state.copyWith(
       clearSelectedPlaylist: true,
       isLoadingPlaylist: false,
@@ -818,10 +939,15 @@ class WaveFeedController extends Notifier<WaveFeedState> {
     final nextLiked = !track.isLiked;
     Track patch(Track item) =>
         item.key == track.key ? item.copyWith(isLiked: nextLiked) : item;
+    final nextLikedTracks = nextLiked
+        ? (state.likedTracks.any((t) => t.key == track.key)
+              ? state.likedTracks.map(patch).toList()
+              : <Track>[track.copyWith(isLiked: true), ...state.likedTracks])
+        : state.likedTracks.where((t) => t.key != track.key).toList();
 
     state = state.copyWith(
       waveTracks: List<Track>.unmodifiable(state.waveTracks.map(patch)),
-      likedTracks: List<Track>.unmodifiable(state.likedTracks.map(patch)),
+      likedTracks: List<Track>.unmodifiable(nextLikedTracks),
       searchResults: List<Track>.unmodifiable(state.searchResults.map(patch)),
       selectedPlaylist: state.selectedPlaylist == null
           ? null
@@ -842,6 +968,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
         context: runtime.context,
         isarService: isar,
       ).toggleLike(track, liked: nextLiked);
+      if (!ref.mounted) return;
       if (result.remoteError != null) {
         ref
             .read(appLogHubProvider)
@@ -851,6 +978,7 @@ class WaveFeedController extends Notifier<WaveFeedState> {
             );
       }
     } catch (error, stack) {
+      if (!ref.mounted) return;
       ref
           .read(appLogHubProvider)
           .error(

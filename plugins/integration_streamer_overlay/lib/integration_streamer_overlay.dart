@@ -117,19 +117,38 @@ class StreamerAlertConfig {
   };
 
   factory StreamerAlertConfig.fromMap(Map<String, Object?> map) {
+    final rawPort = map['port'] is num ? (map['port']! as num).toInt() : 43830;
+    final port = rawPort == 0 ? 0 : rawPort.clamp(1024, 65535);
+    final rawHide = map['autoHideSeconds'] is num
+        ? (map['autoHideSeconds']! as num).toInt()
+        : 8;
     return StreamerAlertConfig(
-      port: (map['port'] as num?)?.toInt() ?? 43830,
-      autoStart: (map['autoStart'] as bool?) ?? false,
-      theme: StreamerAlertTheme.fromId(map['theme'] as String?),
-      position: StreamerAlertPosition.fromId(map['position'] as String?),
-      autoHideSeconds: (map['autoHideSeconds'] as num?)?.toInt() ?? 8,
-      showCover: (map['showCover'] as bool?) ?? true,
-      showSourceIcon: (map['showSourceIcon'] as bool?) ?? true,
-      showTags: (map['showTags'] as bool?) ?? true,
-      showProgress: (map['showProgress'] as bool?) ?? true,
-      accentHex: (map['accentHex'] as String?) ?? '#8B5CF6',
-      writeTxtFile: (map['writeTxtFile'] as bool?) ?? false,
-      txtFilePath: map['txtFilePath'] as String?,
+      port: port,
+      autoStart: map['autoStart'] is bool ? map['autoStart']! as bool : false,
+      theme: StreamerAlertTheme.fromId(
+        map['theme'] is String ? map['theme']! as String : null,
+      ),
+      position: StreamerAlertPosition.fromId(
+        map['position'] is String ? map['position']! as String : null,
+      ),
+      autoHideSeconds: rawHide.clamp(0, 120),
+      showCover: map['showCover'] is bool ? map['showCover']! as bool : true,
+      showSourceIcon: map['showSourceIcon'] is bool
+          ? map['showSourceIcon']! as bool
+          : true,
+      showTags: map['showTags'] is bool ? map['showTags']! as bool : true,
+      showProgress: map['showProgress'] is bool
+          ? map['showProgress']! as bool
+          : true,
+      accentHex: map['accentHex'] is String
+          ? map['accentHex']! as String
+          : '#8B5CF6',
+      writeTxtFile: map['writeTxtFile'] is bool
+          ? map['writeTxtFile']! as bool
+          : false,
+      txtFilePath: map['txtFilePath'] is String
+          ? map['txtFilePath']! as String
+          : null,
     );
   }
 }
@@ -222,6 +241,8 @@ class StreamerOverlayService {
   HttpServer? _server;
   int? _boundPort;
   final Set<HttpResponse> _sseClients = <HttpResponse>{};
+  Timer? _heartbeatTimer;
+  Future<void> _serverOpChain = Future<void>.value();
   StreamerNowPlaying? _nowPlaying;
   String? _lastTrackKey;
   int _triggerCounter = 0;
@@ -243,17 +264,28 @@ class StreamerOverlayService {
   Stream<StreamerOverlayState> get onStateChanged => _stateController.stream;
 
   /// Starts the loopback HTTP + SSE server on `127.0.0.1:<port>`.
-  Future<void> startServer({int? portOverride}) async {
+  Future<void> startServer({int? portOverride}) {
+    final next = _serverOpChain.then((_) => _startServerImpl(portOverride));
+    _serverOpChain = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _startServerImpl(int? portOverride) async {
     if (_disposed) return;
     final targetPort = portOverride ?? _config.port;
     if (_server != null && _boundPort == targetPort) return;
-    await stopServer();
+    await _stopServerImpl();
+    if (_disposed) return;
     try {
       final server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         targetPort,
         shared: true,
       );
+      if (_disposed) {
+        await server.close(force: true);
+        return;
+      }
       _server = server;
       _boundPort = server.port;
       _lastError = null;
@@ -261,6 +293,11 @@ class StreamerOverlayService {
         _handleRequest,
         onError: (_) {},
         cancelOnError: false,
+      );
+      _heartbeatTimer?.cancel();
+      _heartbeatTimer = Timer.periodic(
+        const Duration(seconds: 20),
+        (_) => _sendSseHeartbeat(),
       );
       _emitState();
     } catch (error) {
@@ -270,10 +307,18 @@ class StreamerOverlayService {
   }
 
   /// Stops the HTTP server and closes all active SSE streams cleanly.
-  Future<void> stopServer() async {
+  Future<void> stopServer() {
+    final next = _serverOpChain.then((_) => _stopServerImpl());
+    _serverOpChain = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _stopServerImpl() async {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
     for (final client in List<HttpResponse>.from(_sseClients)) {
       try {
-        await client.close();
+        await client.close().timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
     _sseClients.clear();
@@ -407,7 +452,7 @@ class StreamerOverlayService {
       res.statusCode = HttpStatus.ok;
       res.headers.contentType = ContentType.html;
       res.write(buildStreamerOverlayHtml());
-      res.close();
+      unawaited(res.close().catchError((_) {}));
       return;
     }
 
@@ -415,41 +460,74 @@ class StreamerOverlayService {
       res.statusCode = HttpStatus.ok;
       res.headers.contentType = ContentType.json;
       res.write(jsonEncode(buildPayloadJson()));
-      res.close();
+      unawaited(res.close().catchError((_) {}));
       return;
     }
 
     if (path == '/events') {
       res.statusCode = HttpStatus.ok;
-      res.headers.set(HttpHeaders.contentTypeHeader, 'text/event-stream; charset=utf-8');
+      res.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'text/event-stream; charset=utf-8',
+      );
       res.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
       res.bufferOutput = false;
       _sseClients.add(res);
       _emitState();
       try {
         res.write('data: ${jsonEncode(buildPayloadJson())}\n\n');
-      } catch (_) {}
-      res.done.whenComplete(() {
+      } catch (_) {
         _sseClients.remove(res);
-        if (!_disposed) _emitState();
-      });
+        _emitState();
+      }
+      unawaited(
+        res.done.catchError((_) {}).whenComplete(() {
+          if (_sseClients.remove(res) && !_disposed) {
+            _emitState();
+          }
+        }),
+      );
       return;
     }
 
     res.statusCode = HttpStatus.notFound;
     res.write('Not found');
-    res.close();
+    unawaited(res.close().catchError((_) {}));
+  }
+
+  void _sendSseHeartbeat() {
+    if (_disposed || _sseClients.isEmpty) return;
+    for (final client in List<HttpResponse>.from(_sseClients)) {
+      try {
+        client.write(': keepalive\n\n');
+        unawaited(
+          client.flush().timeout(const Duration(seconds: 3)).catchError((_) {
+            if (_sseClients.remove(client) && !_disposed) {
+              _emitState();
+            }
+          }),
+        );
+      } catch (_) {
+        if (_sseClients.remove(client) && !_disposed) {
+          _emitState();
+        }
+      }
+    }
   }
 
   void _broadcastSse() {
     if (_sseClients.isEmpty) return;
     final payload = 'data: ${jsonEncode(buildPayloadJson())}\n\n';
+    var removedAny = false;
     for (final client in List<HttpResponse>.from(_sseClients)) {
       try {
         client.write(payload);
       } catch (_) {
-        _sseClients.remove(client);
+        if (_sseClients.remove(client)) removedAny = true;
       }
+    }
+    if (removedAny && !_disposed) {
+      _emitState();
     }
   }
 

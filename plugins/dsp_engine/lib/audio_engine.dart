@@ -244,8 +244,9 @@ class RustAudioEngine {
       return Float32List(0);
     }
     final inPtr = calloc<ffi.Float>(pcm.length);
-    final outPtr = calloc<ffi.Float>(bandCount);
+    ffi.Pointer<ffi.Float>? outPtr;
     try {
+      outPtr = calloc<ffi.Float>(bandCount);
       inPtr.asTypedList(pcm.length).setAll(0, pcm);
       final written = _computeFft(
         inPtr,
@@ -257,7 +258,7 @@ class RustAudioEngine {
       return Float32List.fromList(outPtr.asTypedList(written));
     } finally {
       calloc.free(inPtr);
-      calloc.free(outPtr);
+      if (outPtr != null) calloc.free(outPtr);
     }
   }
 
@@ -270,22 +271,26 @@ class RustAudioEngine {
     required ffi.Pointer<ffi.Float> outPtr,
     required int outLen,
   }) {
+    if (pcmLen <= 0 || outLen <= 0 || sampleRate <= 0) return 0;
     return _computeFft(pcmPtr, pcmLen, sampleRate, outPtr, outLen);
   }
 
   /// Computes raw linear FFT magnitudes for testing and spectrum analysis.
   Float32List computeRawFft(Float32List pcm, {int? binCount}) {
-    if (pcm.isEmpty) return Float32List(0);
+    if (pcm.isEmpty || (binCount != null && binCount <= 0)) {
+      return Float32List(0);
+    }
     final targetBins = binCount ?? (pcm.length ~/ 2).clamp(128, 2048);
     final inPtr = calloc<ffi.Float>(pcm.length);
-    final outPtr = calloc<ffi.Float>(targetBins);
+    ffi.Pointer<ffi.Float>? outPtr;
     try {
+      outPtr = calloc<ffi.Float>(targetBins);
       inPtr.asTypedList(pcm.length).setAll(0, pcm);
       final written = _computeRawFft(inPtr, pcm.length, outPtr, targetBins);
       return Float32List.fromList(outPtr.asTypedList(written));
     } finally {
       calloc.free(inPtr);
-      calloc.free(outPtr);
+      if (outPtr != null) calloc.free(outPtr);
     }
   }
 
@@ -299,8 +304,9 @@ class RustAudioEngine {
     final encoded = utf8.encode(filePath);
     if (encoded.isEmpty || bandCount <= 0) return Float32List(0);
     final pathPtr = calloc<ffi.Uint8>(encoded.length);
-    final outPtr = calloc<ffi.Float>(bandCount);
+    ffi.Pointer<ffi.Float>? outPtr;
     try {
+      outPtr = calloc<ffi.Float>(bandCount);
       pathPtr.asTypedList(encoded.length).setAll(0, encoded);
       final written = _computeFileFftAt(
         pathPtr,
@@ -312,7 +318,7 @@ class RustAudioEngine {
       return Float32List.fromList(outPtr.asTypedList(written));
     } finally {
       calloc.free(pathPtr);
-      calloc.free(outPtr);
+      if (outPtr != null) calloc.free(outPtr);
     }
   }
 

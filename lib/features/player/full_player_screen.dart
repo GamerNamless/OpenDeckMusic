@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/router/app_router.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/app_backdrop.dart';
@@ -41,7 +42,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         maxChildSize: 0.92,
         builder: (_, scrollCtrl) => Consumer(
           builder: (context, ref, _) {
-            final liveState = ref.watch(playerControllerProvider);
+            final queuePair = ref.watch(
+              playerControllerProvider.select(
+                (s) => (queue: s.queue, currentIndex: s.currentIndex),
+              ),
+            );
             final controller = ref.read(playerControllerProvider.notifier);
             return Column(
               children: [
@@ -68,7 +73,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Очередь воспроизведения (${liveState.queue.length})',
+                              'Очередь воспроизведения (${queuePair.queue.length})',
                               style: Theme.of(context).textTheme.titleMedium,
                             ),
                             Text(
@@ -91,7 +96,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                     scrollController: scrollCtrl,
                     buildDefaultDragHandles: false,
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-                    itemCount: liveState.queue.length,
+                    itemCount: queuePair.queue.length,
                     onReorderItem: (oldIndex, newIndex) =>
                         controller.reorderQueue(
                           oldIndex,
@@ -99,8 +104,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                           adjustForRemoval: false,
                         ),
                     itemBuilder: (_, index) {
-                      final item = liveState.queue[index];
-                      final active = index == liveState.currentIndex;
+                      final item = queuePair.queue[index];
+                      final active = index == queuePair.currentIndex;
                       return Material(
                         key: ValueKey<String>('sheet-queue-${item.key}-$index'),
                         color: active
@@ -218,9 +223,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final state = ref.watch(
+    // Value-equal record prevents rebuilding FullPlayerScreen on every position tick!
+    final sel = ref.watch(
       playerControllerProvider.select(
-        (s) => PlayerUiState(
+        (s) => (
           queue: s.queue,
           currentIndex: s.currentIndex,
           status: s.status,
@@ -238,9 +244,31 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
         ),
       ),
     );
+    final state = PlayerUiState(
+      queue: sel.queue,
+      currentIndex: sel.currentIndex,
+      status: sel.status,
+      duration: sel.duration,
+      volume: sel.volume,
+      isMuted: sel.isMuted,
+      speed: sel.speed,
+      isShuffleEnabled: sel.isShuffleEnabled,
+      repeatMode: sel.repeatMode,
+      sleepTimerRemaining: sel.sleepTimerRemaining,
+      sleepAfterCurrentTrack: sel.sleepAfterCurrentTrack,
+      isLoadingQueue: sel.isLoadingQueue,
+      isDownloadingCurrent: sel.isDownloadingCurrent,
+      errorMessage: sel.errorMessage,
+    );
+    final netPolicy = ref.watch(
+      networkPolicyControllerProvider.select(
+        (p) => (proxyUrl: p.proxyUrl, dataSaver: p.dataSaver),
+      ),
+    );
     final controller = ref.read(playerControllerProvider.notifier);
     final track = state.currentTrack;
     final width = MediaQuery.sizeOf(context).width;
+    final narrowPhone = width < 440;
     final wide = switch (tokens.playerLayoutStyle) {
       PlayerLayoutStyle.split => width >= 820,
       PlayerLayoutStyle.compact => false,
@@ -267,6 +295,8 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             wide
                 ? (tokens.coverSize + 92).clamp(240.0, 352.0)
                 : tokens.coverSize.clamp(170.0, 248.0),
+            proxyUrl: netPolicy.proxyUrl,
+            dataSaver: netPolicy.dataSaver,
           );
     final info = _buildInfo(context, tokens, state, track, wide: wide);
     final topSection = wide
@@ -393,24 +423,42 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                             borderRadius: BorderRadius.circular(999),
                           ),
                         ),
-                      const Text('Сейчас играет'),
+                      Text(
+                        narrowPhone ? 'Плеер' : 'Сейчас играет',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ],
                   ),
-                  centerTitle: true,
+                  centerTitle: !narrowPhone,
                   actions: [
                 IconButton(
                   key: const Key('full-player-eq-btn'),
                   tooltip: 'Эквалайзер и звук',
+                  visualDensity: narrowPhone ? VisualDensity.compact : null,
+                  padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                  constraints: narrowPhone
+                      ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                      : null,
                   onPressed: () => showEqualizerSheet(context),
-                  icon: const Icon(Icons.graphic_eq_rounded),
+                  icon: Icon(
+                    Icons.graphic_eq_rounded,
+                    size: narrowPhone ? 20 : 24,
+                  ),
                 ),
                 if (track != null)
                   IconButton(
                     key: const Key('full-player-lyrics-btn'),
                     tooltip: _showLyrics ? 'Показать обложку' : 'Текст песни (.lrc)',
+                    visualDensity: narrowPhone ? VisualDensity.compact : null,
+                    padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                    constraints: narrowPhone
+                        ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                        : null,
                     onPressed: () => setState(() => _showLyrics = !_showLyrics),
                     icon: Icon(
                       _showLyrics ? Icons.album_outlined : Icons.lyrics_outlined,
+                      size: narrowPhone ? 20 : 24,
                       color: _showLyrics ? tokens.accent : null,
                     ),
                   ),
@@ -418,24 +466,40 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                   IconButton(
                     key: const Key('full-player-add-playlist'),
                     tooltip: 'Добавить в плейлист',
+                    visualDensity: narrowPhone ? VisualDensity.compact : null,
+                    padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                    constraints: narrowPhone
+                        ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                        : null,
                     onPressed: () =>
                         showAddToPlaylistSheet(context, ref, track),
-                    icon: const Icon(Icons.playlist_add_rounded),
+                    icon: Icon(
+                      Icons.playlist_add_rounded,
+                      size: narrowPhone ? 20 : 24,
+                    ),
                   ),
                 if (state.queue.isNotEmpty)
                   IconButton(
                     key: const Key('full-player-queue-btn'),
                     tooltip: 'Очередь (${state.queue.length})',
+                    visualDensity: narrowPhone ? VisualDensity.compact : null,
+                    padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                    constraints: narrowPhone
+                        ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                        : null,
                     onPressed: () => _showQueueSheet(context, state),
-                    icon: const Icon(Icons.queue_music_rounded),
+                    icon: Icon(
+                      Icons.queue_music_rounded,
+                      size: narrowPhone ? 20 : 24,
+                    ),
                   ),
                 if (track != null) ...[
                   if (state.isDownloadingCurrent)
                     const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12),
+                      padding: EdgeInsets.symmetric(horizontal: 10),
                       child: SizedBox(
-                        width: 20,
-                        height: 20,
+                        width: 18,
+                        height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     )
@@ -445,6 +509,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       tooltip: isOffline
                           ? 'Уже сохранено оффлайн'
                           : 'Скачать оффлайн (кэш + BPM)',
+                      visualDensity: narrowPhone ? VisualDensity.compact : null,
+                      padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                      constraints: narrowPhone
+                          ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                          : null,
                       onPressed: isOffline
                           ? null
                           : controller.downloadCurrentTrack,
@@ -452,6 +521,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                         isOffline
                             ? Icons.offline_pin_rounded
                             : Icons.download_for_offline_outlined,
+                        size: narrowPhone ? 20 : 24,
                         color: isOffline
                             ? tokens.accentSecondary
                             : tokens.textSecondary,
@@ -460,6 +530,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                   IconButton(
                     key: const Key('full-player-like'),
                     tooltip: track.isLiked ? 'Убрать лайк' : 'Нравится',
+                    visualDensity: narrowPhone ? VisualDensity.compact : null,
+                    padding: narrowPhone ? const EdgeInsets.all(4) : null,
+                    constraints: narrowPhone
+                        ? const BoxConstraints(minWidth: 34, minHeight: 34)
+                        : null,
                     onPressed: controller.toggleCurrentLike,
                     icon: AnimatedIconPop(
                       child: Icon(
@@ -467,6 +542,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                             ? Icons.favorite_rounded
                             : Icons.favorite_border_rounded,
                         key: ValueKey<bool>(track.isLiked),
+                        size: narrowPhone ? 20 : 24,
                         color: track.isLiked
                             ? tokens.accent
                             : tokens.textSecondary,
@@ -520,8 +596,10 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     DesignTokens tokens,
     PlayerUiState state,
     Track? track,
-    double size,
-  ) {
+    double size, {
+    String? proxyUrl,
+    bool dataSaver = false,
+  }) {
     final radius = switch (tokens.coverShape) {
       CoverArtShape.circle => size / 2,
       CoverArtShape.square => 10.0,
@@ -581,17 +659,15 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
             child: AnimatedSwitcher(
               duration: const Duration(milliseconds: 280),
               child: track?.coverUrl != null && track!.coverUrl!.isNotEmpty
-                  ? Image.network(
-                      track.coverUrl!,
+                  ? CachedArtworkImage(
                       key: ValueKey<String>(track.coverUrl!),
-                      cacheWidth: optimalCoverCacheWidth(
-                        context,
-                        size,
-                        maxPx: 768,
-                      ),
+                      url: track.coverUrl!,
+                      logicalSize: size,
                       fit: BoxFit.cover,
                       width: size,
                       height: size,
+                      proxyUrl: proxyUrl,
+                      dataSaver: dataSaver,
                       errorBuilder: (_, _, _) =>
                           _artworkFallback(tokens, state, size),
                     )

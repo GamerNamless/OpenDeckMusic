@@ -11,7 +11,17 @@ class QueueScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final state = ref.watch(playerControllerProvider);
+    final state = ref.watch(
+      playerControllerProvider.select(
+        (s) => (
+          queue: s.queue,
+          currentIndex: s.currentIndex,
+          isPlaying: s.isPlaying,
+          isLoadingQueue: s.isLoadingQueue,
+          errorMessage: s.errorMessage,
+        ),
+      ),
+    );
     final controller = ref.read(playerControllerProvider.notifier);
 
     return Scaffold(
@@ -225,6 +235,7 @@ class _SourcePill extends StatelessWidget {
       'youtube' => const Color(0xFFFF4E45),
       'spotify' => const Color(0xFF1ED760),
       'local' => const Color(0xFF64B5F6),
+      'radio' => const Color(0xFF06B6D4),
       _ => context.tokens.textSecondary,
     };
 

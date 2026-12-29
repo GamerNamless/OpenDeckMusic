@@ -35,12 +35,10 @@ class GlobalHotkeysPlugin implements Plugin {
   Future<void> dispose() async {}
 }
 
-final globalHotkeysToggleProvider = Provider<void Function(bool)>(
-  (ref) =>
-      (bool enabled) => ref
-          .read(backgroundModeProvider.notifier)
-          .setGlobalHotkeysEnabled(enabled),
-);
+final globalHotkeysToggleProvider = Provider<void Function(bool)>((ref) {
+  final notifier = ref.read(backgroundModeProvider.notifier);
+  return (bool enabled) => notifier.setGlobalHotkeysEnabled(enabled);
+});
 
 /// Helper descriptor for displaying active desktop hotkeys inside Settings.
 @immutable

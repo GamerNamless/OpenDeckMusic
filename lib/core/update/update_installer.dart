@@ -302,6 +302,13 @@ class UpdateInstaller {
       if (received <= 0) {
         throw Exception('Загружен пустой файл обновления.');
       }
+      if (response.contentLength != null &&
+          response.contentLength! > 0 &&
+          received < response.contentLength!) {
+        throw Exception(
+          'Загрузка обновления оборвалась ($received из ${response.contentLength} байт).',
+        );
+      }
 
       onProgress(
         UpdateInstallState(
@@ -378,6 +385,14 @@ class UpdateInstaller {
       try {
         if (partFile.existsSync()) await partFile.delete();
       } catch (_) {}
+      if (_cancelled) {
+        const cancelledState = UpdateInstallState(
+          stage: UpdateInstallStage.idle,
+          message: 'Загрузка отменена.',
+        );
+        onProgress(cancelledState);
+        return cancelledState;
+      }
       final errState = UpdateInstallState(
         stage: UpdateInstallStage.error,
         version: versionLabel,
@@ -536,36 +551,67 @@ class UpdateInstaller {
     final stagingRoot = Directory(
       '${zipFile.parent.path}${Platform.pathSeparator}staging_${DateTime.now().millisecondsSinceEpoch}',
     );
-    await stagingRoot.create(recursive: true);
+    final payloadDir = Directory(
+      '${stagingRoot.path}${Platform.pathSeparator}payload',
+    );
+    String extractedRootPath;
+    try {
+      await payloadDir.create(recursive: true);
 
-    final extractedRootPath = await Isolate.run<String>(() async {
-      final bytes = await zipFile.readAsBytes();
-      final archive = ZipDecoder().decodeBytes(bytes);
-      final rootPrefix = stagingRoot.absolute.path;
-      for (final entry in archive) {
-        final safeRel = entry.name.replaceAll('\\', '/');
-        if (safeRel.startsWith('/') || safeRel.contains('..')) {
-          continue;
+      extractedRootPath = await Isolate.run<String>(() async {
+        final bytes = await zipFile.readAsBytes();
+        final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+        final rootPrefix = payloadDir.absolute.path;
+        for (final entry in archive) {
+          if (entry.isSymbolicLink) continue;
+          final safeRel = entry.name.replaceAll('\\', '/');
+          final segments = safeRel.split('/');
+          if (safeRel.startsWith('/') ||
+              safeRel.contains(':') ||
+              segments.any((s) => s == '..')) {
+            continue;
+          }
+          final outPath =
+              '$rootPrefix${Platform.pathSeparator}${safeRel.replaceAll('/', Platform.pathSeparator)}';
+          if (entry.isFile) {
+            final outFile = File(outPath);
+            await outFile.parent.create(recursive: true);
+            await outFile.writeAsBytes(entry.content as List<int>, flush: true);
+          } else {
+            await Directory(outPath).create(recursive: true);
+          }
         }
-        final outPath =
-            '$rootPrefix${Platform.pathSeparator}${safeRel.replaceAll('/', Platform.pathSeparator)}';
-        if (entry.isFile) {
-          final outFile = File(outPath);
-          await outFile.parent.create(recursive: true);
-          await outFile.writeAsBytes(entry.content as List<int>, flush: true);
-        } else {
-          await Directory(outPath).create(recursive: true);
-        }
-      }
 
-      // If archive wraps everything inside a single folder (e.g. OpenDeckMusic-x64/),
-      // unwrap it so files copy directly onto the app directory.
-      final children = stagingRoot.listSync();
-      if (children.length == 1 && children.first is Directory) {
-        return (children.first as Directory).path;
+        // If archive wraps everything inside a single folder (e.g. OpenDeckMusic-x64/),
+        // unwrap it so files copy directly onto the app directory.
+        final children = payloadDir.listSync();
+        if (children.length == 1 && children.first is Directory) {
+          return (children.first as Directory).path;
+        }
+        return payloadDir.path;
+      });
+
+      final expectedExe = File(
+        '$extractedRootPath${Platform.pathSeparator}$exeName',
+      );
+      if (!expectedExe.existsSync()) {
+        throw FormatException(
+          'В архиве обновления не найден исполняемый файл $exeName.',
+        );
       }
-      return stagingRoot.path;
-    });
+    } catch (error) {
+      try {
+        if (stagingRoot.existsSync()) {
+          await stagingRoot.delete(recursive: true);
+        }
+      } catch (_) {}
+      return UpdateInstallState(
+        stage: UpdateInstallStage.error,
+        version: versionLabel,
+        downloadedFilePath: zipFile.path,
+        errorMessage: 'Не удалось распаковать архив обновления: $error',
+      );
+    }
 
     String psQuote(String s) => "'${s.replaceAll("'", "''")}'";
     final scriptLines = <String>[
@@ -576,7 +622,7 @@ class UpdateInstaller {
       '\$exeName = ${psQuote(exeName)}',
       '\$stagingRoot = ${psQuote(stagingRoot.path)}',
       r'$logFile = Join-Path $env:TEMP "opendeck_self_update.log"',
-      r'function Log($msg) { Add-Content -Path $logFile -Value ("[" + (Get-Date -Format "s") + "] " + $msg) -Encoding UTF8 }',
+      r'function Log($msg) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format "s") + "] " + $msg) -Encoding UTF8 }',
       r'Log "Waiting for PID $targetPid to exit..."',
       r'for ($i = 0; $i -lt 120; $i++) {',
       r'  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }',
@@ -586,7 +632,7 @@ class UpdateInstaller {
       r'$copied = $false',
       r'for ($attempt = 1; $attempt -le 12; $attempt++) {',
       r'  try {',
-      r'    Copy-Item -Path (Join-Path $sourceDir "*") -Destination $appDir -Recurse -Force',
+      r'    Get-ChildItem -LiteralPath $sourceDir -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force }',
       r'    $copied = $true',
       r'    break',
       r'  } catch {',

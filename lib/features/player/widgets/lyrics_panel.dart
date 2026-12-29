@@ -28,6 +28,17 @@ class _LyricsPanelState extends ConsumerState<LyricsPanel> {
   int _lastActive = -1;
 
   @override
+  void didUpdateWidget(covariant LyricsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.key != widget.track.key) {
+      _lastActive = -1;
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.jumpTo(0.0);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _scrollCtrl.dispose();
     super.dispose();
@@ -122,19 +133,28 @@ class _LyricsPanelState extends ConsumerState<LyricsPanel> {
                 children: [
                   Icon(Icons.lyrics_rounded, size: 15, color: tokens.accent),
                   const SizedBox(width: 6),
-                  Text(
-                    result.sourceLabel,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: tokens.accentSecondary,
-                      fontWeight: FontWeight.w700,
+                  Flexible(
+                    child: Text(
+                      result.sourceLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: tokens.accentSecondary,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   if (result.isSynced)
-                    Text(
-                      'Нажмите на строку для перемотки',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontSize: 10.5),
+                    Expanded(
+                      child: Text(
+                        'Нажмите на строку для перемотки',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(fontSize: 10.5),
+                      ),
                     ),
                 ],
               ),

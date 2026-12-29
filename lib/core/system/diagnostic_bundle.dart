@@ -36,11 +36,14 @@ Future<File> exportDiagnosticBundle({
   );
   archive.addFile(ArchiveFile('system_info.json', metaBytes.length, metaBytes));
 
-  final logText = logs.map((e) => e.formatLine()).join('\n');
+  final logText = AppLogHub.redactSecrets(
+    logs.map((e) => e.formatLine()).join('\n'),
+  );
   final logBytes = utf8.encode(logText);
   archive.addFile(ArchiveFile('app_logs.log', logBytes.length, logBytes));
 
   final encoded = ZipEncoder().encode(archive);
+  await dir.create(recursive: true);
   final outFile = File(
     '${dir.path}${Platform.pathSeparator}opendeck_diagnostics_$stamp.zip',
   );

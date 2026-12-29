@@ -25,6 +25,9 @@ constexpr GUID kOpenDeckTrayGuid = {
     {0x9a, 0x14, 0x3c, 0x7e, 0x2d, 0x9b, 0x80, 0xf1}};
 
 void WriteTrayDiag(const char* fmt, ...) {
+  static int s_diag_writes = 0;
+  if (s_diag_writes >= 3) return;
+  ++s_diag_writes;
   wchar_t appdata[MAX_PATH]{};
   DWORD n = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
   if (n == 0 || n >= MAX_PATH) return;
@@ -44,6 +47,28 @@ void WriteTrayDiag(const char* fmt, ...) {
   va_end(ap);
   fprintf(f, "\n");
   fclose(f);
+}
+
+UINT QueryMonitorDpi(HMONITOR mon, HWND fallback_hwnd) {
+  using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+  static GetDpiForMonitorFn fn = []() -> GetDpiForMonitorFn {
+    HMODULE shcore = LoadLibraryW(L"shcore.dll");
+    if (!shcore) return nullptr;
+    return reinterpret_cast<GetDpiForMonitorFn>(
+        GetProcAddress(shcore, "GetDpiForMonitor"));
+  }();
+  if (fn && mon) {
+    UINT dpi_x = 0, dpi_y = 0;
+    if (SUCCEEDED(fn(mon, 0 /* MDT_EFFECTIVE_DPI */, &dpi_x, &dpi_y)) &&
+        dpi_x > 0) {
+      return dpi_x;
+    }
+  }
+  if (fallback_hwnd) {
+    UINT dpi = GetDpiForWindow(fallback_hwnd);
+    if (dpi > 0) return dpi;
+  }
+  return 96;
 }
 
 std::wstring Utf8ToWide(const std::string& utf8) {
@@ -173,27 +198,33 @@ void FlutterWindow::ReloadSmallTrayIcon(UINT dpi) {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
   if (dpi == 0) dpi = 96;
-  const int small_size = (std::max)(16, GetSystemMetrics(SM_CXSMICON));
+  const int small_size = (std::max)(16, MulDiv(16, dpi, 96));
+  bool new_owned = true;
   HICON new_small = static_cast<HICON>(LoadImageW(
       GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
       small_size, small_size, LR_DEFAULTCOLOR));
   if (!new_small) {
     new_small = LoadIconW(nullptr, IDI_APPLICATION);
+    new_owned = false;
   }
-  if (app_icon_small_) {
-    DestroyIcon(app_icon_small_);
-  }
+  HICON old_small = app_icon_small_;
+  const bool old_owned = app_icon_small_owned_;
   app_icon_small_ = new_small;
+  app_icon_small_owned_ = new_owned;
+
   if (app_icon_small_) {
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
                  reinterpret_cast<LPARAM>(app_icon_small_));
   }
   // Use crisp 32x32/48x48 mip for the Windows 11 tray icon (avoids 20px blur).
   if (tray_icon_added_) {
+    tray_icon_data_.hIcon = app_icon_big_ ? app_icon_big_ : app_icon_small_;
     NOTIFYICONDATAW mod = tray_icon_data_;
     mod.uFlags = NIF_ICON | (tray_uses_guid_ ? NIF_GUID : 0);
-    mod.hIcon = app_icon_big_ ? app_icon_big_ : app_icon_small_;
     Shell_NotifyIconW(NIM_MODIFY, &mod);
+  }
+  if (old_small && old_owned && old_small != app_icon_small_) {
+    DestroyIcon(old_small);
   }
 }
 
@@ -209,32 +240,44 @@ void FlutterWindow::RegisterGlobalHotkeys() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
 
-  RegisterHotKey(hwnd, kHkMediaPlayPause, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE);
-  RegisterHotKey(hwnd, kHkMediaNext, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK);
-  RegisterHotKey(hwnd, kHkMediaPrev, MOD_NOREPEAT, VK_MEDIA_PREV_TRACK);
-  RegisterHotKey(hwnd, kHkMediaStop, MOD_NOREPEAT, VK_MEDIA_STOP);
-  RegisterHotKey(hwnd, kHkCtrlAltSpace, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                 VK_SPACE);
-  RegisterHotKey(hwnd, kHkCtrlAltRight, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                 VK_RIGHT);
-  RegisterHotKey(hwnd, kHkCtrlAltLeft, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                 VK_LEFT);
-  RegisterHotKey(hwnd, kHkCtrlAltM, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M');
-  hotkeys_registered_ = true;
+  struct HotkeyDef {
+    int id;
+    UINT mods;
+    UINT vk;
+  };
+  static constexpr HotkeyDef kDefs[8] = {
+      {kHkMediaPlayPause, MOD_NOREPEAT, VK_MEDIA_PLAY_PAUSE},
+      {kHkMediaNext, MOD_NOREPEAT, VK_MEDIA_NEXT_TRACK},
+      {kHkMediaPrev, MOD_NOREPEAT, VK_MEDIA_PREV_TRACK},
+      {kHkMediaStop, MOD_NOREPEAT, VK_MEDIA_STOP},
+      {kHkCtrlAltSpace, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_SPACE},
+      {kHkCtrlAltRight, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_RIGHT},
+      {kHkCtrlAltLeft, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_LEFT},
+      {kHkCtrlAltM, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'M'},
+  };
+  bool any_ok = false;
+  for (int i = 0; i < 8; ++i) {
+    registered_hotkey_flags_[i] =
+        RegisterHotKey(hwnd, kDefs[i].id, kDefs[i].mods, kDefs[i].vk) != FALSE;
+    if (registered_hotkey_flags_[i]) any_ok = true;
+  }
+  hotkeys_registered_ = any_ok;
 }
 
 void FlutterWindow::UnregisterGlobalHotkeys() {
   if (!hotkeys_registered_) return;
+  static constexpr int kIds[8] = {
+      kHkMediaPlayPause, kHkMediaNext,     kHkMediaPrev,   kHkMediaStop,
+      kHkCtrlAltSpace,   kHkCtrlAltRight,  kHkCtrlAltLeft, kHkCtrlAltM,
+  };
   HWND hwnd = GetHandle();
-  if (hwnd) {
-    UnregisterHotKey(hwnd, kHkMediaPlayPause);
-    UnregisterHotKey(hwnd, kHkMediaNext);
-    UnregisterHotKey(hwnd, kHkMediaPrev);
-    UnregisterHotKey(hwnd, kHkMediaStop);
-    UnregisterHotKey(hwnd, kHkCtrlAltSpace);
-    UnregisterHotKey(hwnd, kHkCtrlAltRight);
-    UnregisterHotKey(hwnd, kHkCtrlAltLeft);
-    UnregisterHotKey(hwnd, kHkCtrlAltM);
+  for (int i = 0; i < 8; ++i) {
+    if (registered_hotkey_flags_[i]) {
+      if (hwnd) {
+        UnregisterHotKey(hwnd, kIds[i]);
+      }
+      registered_hotkey_flags_[i] = false;
+    }
   }
   hotkeys_registered_ = false;
 }
@@ -404,7 +447,7 @@ bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
     icon = LoadIconW(nullptr, IDI_APPLICATION);
   }
   tray_icon_data_.hIcon = icon;
-  wcsncpy_s(tray_icon_data_.szTip, L"OpenDeck Music", _TRUNCATE);
+  wcsncpy_s(tray_icon_data_.szTip, tray_tip_.c_str(), _TRUNCATE);
 
   SetLastError(ERROR_SUCCESS);
   BOOL ok = Shell_NotifyIconW(NIM_ADD, &tray_icon_data_);
@@ -431,16 +474,23 @@ bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
   // Re-send tooltip after NIM_SETVERSION so Windows 11 persists it immediately.
   NOTIFYICONDATAW tip = tray_icon_data_;
   tip.uFlags = NIF_TIP | NIF_SHOWTIP | (tray_uses_guid_ ? NIF_GUID : 0);
-  wcsncpy_s(tip.szTip, L"OpenDeck Music", _TRUNCATE);
+  wcsncpy_s(tip.szTip, tray_tip_.c_str(), _TRUNCATE);
   Shell_NotifyIconW(NIM_MODIFY, &tip);
   return true;
 }
 
+bool FlutterWindow::IsTrayIconRegisteredInShell() const {
+  if (!tray_icon_added_) return false;
+  NOTIFYICONDATAW probe = tray_icon_data_;
+  probe.uFlags = tray_uses_guid_ ? NIF_GUID : 0;
+  return Shell_NotifyIconW(NIM_MODIFY, &probe) != FALSE;
+}
+
 bool FlutterWindow::EnsureTrayIcon() {
   if (tray_icon_added_) {
-    // Never blindly trust the cached flag — verify Explorer still tracks it.
-    RECT live_rc{};
-    if (QueryTrayIconRect(&live_rc)) {
+    // Verify Explorer still owns the tray slot via lightweight NIM_MODIFY probe
+    // (Shell_NotifyIconGetRect fails when taskbar is auto-hidden/fullscreen).
+    if (IsTrayIconRegisteredInShell()) {
       return true;
     }
     tray_icon_added_ = false;
@@ -526,12 +576,13 @@ void FlutterWindow::RestoreWindowFromTray() {
 }
 
 void FlutterWindow::UpdateTrayTooltip(const std::string& utf8_text) {
-  if (!tray_icon_added_ && !EnsureTrayIcon()) return;
   std::wstring wide = Utf8ToWide(utf8_text);
   if (wide.empty()) wide = L"OpenDeck Music";
+  tray_tip_ = wide;
+  if (!tray_icon_added_) return;
   NOTIFYICONDATAW tip = tray_icon_data_;
   tip.uFlags = NIF_TIP | NIF_SHOWTIP | (tray_uses_guid_ ? NIF_GUID : 0);
-  wcsncpy_s(tip.szTip, wide.c_str(), _TRUNCATE);
+  wcsncpy_s(tip.szTip, tray_tip_.c_str(), _TRUNCATE);
   Shell_NotifyIconW(NIM_MODIFY, &tip);
 }
 
@@ -591,8 +642,7 @@ void FlutterWindow::ToggleTrayPopup() {
   mi.cbSize = sizeof(MONITORINFO);
   GetMonitorInfoW(mon, &mi);
 
-  UINT dpi = GetDpiForWindow(tray_popup_hwnd_);
-  if (dpi == 0) dpi = 96;
+  UINT dpi = QueryMonitorDpi(mon, tray_popup_hwnd_);
   const int w = MulDiv(kPopupBaseW, dpi, 96);
   const int h = MulDiv(kPopupBaseH, dpi, 96);
   const int margin = MulDiv(12, dpi, 96);
@@ -678,8 +728,9 @@ void FlutterWindow::ShowTrayContextMenu() {
       break;
     case kMenuQuit:
       force_quit_ = true;
+      HideTrayPopup();
       RemoveTrayIcon();
-      DestroyWindow(hwnd);
+      PostMessageW(hwnd, WM_CLOSE, 0, 0);
       break;
   }
 }
@@ -725,16 +776,12 @@ void FlutterWindow::HandleTrayPopupClick(TrayBtn btn) {
       InvokeTrayAction("skipPrevious");
       break;
     case TrayBtn::kPlayPause:
-      is_playing_ = !is_playing_;
-      if (tray_popup_hwnd_) InvalidateRect(tray_popup_hwnd_, nullptr, FALSE);
       InvokeTrayAction("togglePlayPause");
       break;
     case TrayBtn::kNext:
       InvokeTrayAction("skipNext");
       break;
     case TrayBtn::kMute:
-      is_muted_ = !is_muted_;
-      if (tray_popup_hwnd_) InvalidateRect(tray_popup_hwnd_, nullptr, FALSE);
       InvokeTrayAction("toggleMute");
       break;
     case TrayBtn::kExit:
@@ -742,7 +789,7 @@ void FlutterWindow::HandleTrayPopupClick(TrayBtn btn) {
       HideTrayPopup();
       RemoveTrayIcon();
       if (HWND hwnd = GetHandle()) {
-        DestroyWindow(hwnd);
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
       }
       break;
     case TrayBtn::kNone:
@@ -757,9 +804,19 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   const int W = rc.right - rc.left;
   const int H = rc.bottom - rc.top;
+  if (W <= 0 || H <= 0) {
+    EndPaint(hwnd, &ps);
+    return;
+  }
 
   HDC memdc = CreateCompatibleDC(hdc);
-  HBITMAP membmp = CreateCompatibleBitmap(hdc, W, H);
+  HBITMAP membmp = memdc ? CreateCompatibleBitmap(hdc, W, H) : nullptr;
+  if (!memdc || !membmp) {
+    if (membmp) DeleteObject(membmp);
+    if (memdc) DeleteDC(memdc);
+    EndPaint(hwnd, &ps);
+    return;
+  }
   HGDIOBJ oldbmp = SelectObject(memdc, membmp);
 
   {
@@ -1150,11 +1207,35 @@ LRESULT CALLBACK FlutterWindow::TrayPopupWndProc(HWND hwnd, UINT msg, WPARAM wp,
       }
       break;
     case WM_ACTIVATE:
-      if (LOWORD(wp) == WA_INACTIVE &&
-          GetTickCount64() - self->popup_shown_at_tick_ > 250) {
-        self->HideTrayPopup();
+      if (LOWORD(wp) == WA_INACTIVE) {
+        const ULONGLONG elapsed = GetTickCount64() - self->popup_shown_at_tick_;
+        if (elapsed > 250) {
+          KillTimer(hwnd, kPopupDeactivateTimerId);
+          self->HideTrayPopup();
+        } else {
+          SetTimer(hwnd, kPopupDeactivateTimerId,
+                   static_cast<UINT>(260 - elapsed), nullptr);
+        }
+      } else {
+        KillTimer(hwnd, kPopupDeactivateTimerId);
       }
       return 0;
+    case WM_TIMER:
+      if (wp == kPopupDeactivateTimerId) {
+        KillTimer(hwnd, kPopupDeactivateTimerId);
+        if (GetForegroundWindow() != hwnd) {
+          self->HideTrayPopup();
+        }
+        return 0;
+      }
+      break;
+    case WM_NCDESTROY:
+      KillTimer(hwnd, kPopupDeactivateTimerId);
+      if (self->tray_popup_hwnd_ == hwnd) {
+        self->tray_popup_hwnd_ = nullptr;
+      }
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+      return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_KEYDOWN:
       if (wp == VK_ESCAPE) {
         self->HideTrayPopup();
@@ -1213,8 +1294,11 @@ void FlutterWindow::OnDestroy() {
     app_icon_big_ = nullptr;
   }
   if (app_icon_small_) {
-    DestroyIcon(app_icon_small_);
+    if (app_icon_small_owned_) {
+      DestroyIcon(app_icon_small_);
+    }
     app_icon_small_ = nullptr;
+    app_icon_small_owned_ = false;
   }
   if (gdiplus_token_) {
     Gdiplus::GdiplusShutdown(gdiplus_token_);
@@ -1251,6 +1335,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       DestroyTrayPopup();
       RemoveTrayIcon();
+      break;
+
+    case WM_DESTROY:
+      KillTimer(hwnd, kTrayRetryTimerId);
+      KillTimer(hwnd, kTrayHealthTimerId);
+      UnregisterGlobalHotkeys();
       break;
 
     case WM_DPICHANGED:
@@ -1323,7 +1413,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           return 0;
         }
       }
-      if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
+      // NOTIFYICON_VERSION_4 emits both WM_RBUTTONUP and WM_CONTEXTMENU; open
+      // the context menu once on WM_CONTEXTMENU in v4 mode to prevent doubles.
+      if (tray_v4_ ? (ev == WM_CONTEXTMENU) : (ev == WM_RBUTTONUP)) {
         ShowTrayContextMenu();
         return 0;
       }

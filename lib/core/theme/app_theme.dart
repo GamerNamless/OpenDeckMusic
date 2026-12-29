@@ -397,8 +397,14 @@ class AppearanceSettings {
       orElse: () => PlayerLayoutStyle.auto,
     );
 
+    final modeName = json['mode'] as String?;
+    final mode = AppThemeMode.values.firstWhere(
+      (m) => m.name == modeName,
+      orElse: () => AppThemeMode.dark,
+    );
+
     return AppearanceSettings(
-      mode: AppThemeMode.dark,
+      mode: mode,
       accentId: accentId,
       accentColor:
           tryParseHexColor(json['accentColor'] as String?) ?? preset.primary,
@@ -678,6 +684,7 @@ class SavedUiStyle {
 class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
   static const _fileName = 'opendeck_saved_styles.json';
   bool _hydrated = false;
+  bool _userModified = false;
 
   @override
   List<SavedUiStyle> build() {
@@ -702,7 +709,7 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
       final file = await _resolveFile();
       if (file == null || !file.existsSync()) return;
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is List && ref.mounted) {
+      if (decoded is List && ref.mounted && !_userModified) {
         final custom = decoded
             .whereType<Map<String, dynamic>>()
             .map(SavedUiStyle.fromJson)
@@ -727,6 +734,7 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
   void saveStyle(String name, AppearanceSettings settings) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
+    _userModified = true;
     final entry = SavedUiStyle(
       id: 'user_${DateTime.now().microsecondsSinceEpoch}',
       name: trimmed,
@@ -738,6 +746,7 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
   }
 
   void deleteStyle(String id) {
+    _userModified = true;
     final next = state.where((s) => s.isBuiltIn || s.id != id).toList();
     state = next;
     unawaited(_persistCustom(next));
@@ -757,6 +766,7 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
       toAdd.add(s);
     }
     if (toAdd.isEmpty) return 0;
+    _userModified = true;
     final next = <SavedUiStyle>[...state, ...toAdd];
     state = next;
     unawaited(_persistCustom(next));
@@ -772,6 +782,7 @@ final savedStylesProvider =
 class AppearanceNotifier extends Notifier<AppearanceSettings> {
   static const _fileName = 'opendeck_appearance.json';
   bool _hydrated = false;
+  bool _userModified = false;
 
   @override
   AppearanceSettings build() {
@@ -796,7 +807,7 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
       final file = await _resolveFile();
       if (file == null || !file.existsSync()) return;
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is Map<String, dynamic> && ref.mounted) {
+      if (decoded is Map<String, dynamic> && ref.mounted && !_userModified) {
         var loaded = AppearanceSettings.fromJson(decoded);
         // Upgrade untouched legacy OpenDeck Neon v3/v4 default colors to v2.0 velvet-obsidian palette.
         if (decoded['format'] != AppearanceSettings.storageFormat &&
@@ -825,6 +836,7 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
   }
 
   void _update(AppearanceSettings next) {
+    _userModified = true;
     state = next;
     unawaited(_saveToDisk(next));
   }
@@ -893,19 +905,19 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
       _update(state.copyWith(uiScale: scale, uiScaleFactor: scale.textScale));
 
   void setUiScaleFactor(double factor) =>
-      _update(state.copyWith(uiScaleFactor: factor.clamp(0.80, 1.18)));
+      _update(state.copyWith(uiScaleFactor: factor.clamp(0.80, 1.20)));
 
   void setCardRadius(double radius) =>
-      _update(state.copyWith(cardRadius: radius.clamp(4.0, 24.0)));
+      _update(state.copyWith(cardRadius: radius.clamp(0.0, 28.0)));
 
   void setButtonRadius(double radius) =>
-      _update(state.copyWith(buttonRadius: radius.clamp(4.0, 24.0)));
+      _update(state.copyWith(buttonRadius: radius.clamp(0.0, 24.0)));
 
   void setSidebarWidth(double width) =>
-      _update(state.copyWith(sidebarWidth: width.clamp(148.0, 236.0)));
+      _update(state.copyWith(sidebarWidth: width.clamp(148.0, 244.0)));
 
   void setGlowIntensity(double intensity) =>
-      _update(state.copyWith(glowIntensity: intensity.clamp(0.0, 1.6)));
+      _update(state.copyWith(glowIntensity: intensity.clamp(0.0, 1.8)));
 
   void setBorderOpacity(double opacity) =>
       _update(state.copyWith(borderOpacity: opacity.clamp(0.0, 1.0)));

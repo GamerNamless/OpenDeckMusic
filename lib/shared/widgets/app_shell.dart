@@ -92,18 +92,17 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
-  String? _dismissedVersion;
+  bool _isTextInputFocused() {
+    final focusCtx = FocusManager.instance.primaryFocus?.context;
+    if (focusCtx == null) return false;
+    return focusCtx.widget is EditableText ||
+        focusCtx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final visibility = ref.watch(pluginVisibilityProvider);
-    final updateState = ref.watch(systemUpdateControllerProvider);
-    final updateLatest = updateState.lastResult?.latestVersion?.toString();
-    final showUpdateBanner =
-        updateState.hasUpdate &&
-        updateLatest != null &&
-        updateLatest != _dismissedVersion;
 
     final desktopItems = [
       for (final item in _allNavItems)
@@ -127,130 +126,40 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
 
     int selectedFor(List<_NavItem> items) {
-      final idx = items.indexWhere(
+      return items.indexWhere(
         (item) => item.branchIndex == widget.navigationShell.currentIndex,
-      );
-      return idx >= 0 ? idx : 0;
-    }
-
-    Widget updateBannerWidget() {
-      final res = updateState.lastResult;
-      if (res == null) return const SizedBox.shrink();
-      final install = updateState.installState;
-      final isDownloading = install.stage == UpdateInstallStage.downloading;
-      final pct = install.fraction != null
-          ? ' ${(install.fraction! * 100).round()}%'
-          : '';
-      final bannerText = switch (install.stage) {
-        UpdateInstallStage.downloading =>
-          'Скачивание OpenDeck $updateLatest…$pct',
-        UpdateInstallStage.verifying =>
-          'Проверка файла обновления $updateLatest…',
-        UpdateInstallStage.installing =>
-          'Установка обновления $updateLatest…',
-        UpdateInstallStage.needsPermission =>
-          'Нужно разрешение для установки $updateLatest',
-        _ => 'Доступна новая версия OpenDeck Music $updateLatest',
-      };
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-        child: FrostedGlassBox(
-          borderRadius: 16,
-          blurSigma: 14,
-          borderColor: tokens.accent.withValues(alpha: 0.45),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.system_update_rounded,
-                    color: tokens.accent,
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      bannerText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: tokens.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    key: const Key('app-update-banner-action'),
-                    onPressed: () => showInAppUpdateDialog(
-                      context,
-                      ref,
-                      autoStartDownload:
-                          install.stage == UpdateInstallStage.idle &&
-                          res.hasDirectBinaryAsset,
-                    ),
-                    child: Text(
-                      install.isBusy
-                          ? 'Открыть'
-                          : install.stage == UpdateInstallStage.needsPermission
-                          ? 'Разрешить'
-                          : 'Обновить',
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Скрыть',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () =>
-                        setState(() => _dismissedVersion = updateLatest),
-                    icon: const Icon(Icons.close_rounded, size: 16),
-                  ),
-                ],
-              ),
-              if (install.isBusy) ...[
-                const SizedBox(height: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: isDownloading ? install.fraction : null,
-                    minHeight: 3.5,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
       );
     }
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            widget.navigationShell.goBranch(0, initialLocation: true),
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
-            widget.navigationShell.goBranch(2, initialLocation: true),
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
+          if (!_isTextInputFocused()) {
+            widget.navigationShell.goBranch(0, initialLocation: true);
+          }
+        },
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+          if (!_isTextInputFocused()) {
+            widget.navigationShell.goBranch(2, initialLocation: true);
+          }
+        },
       },
       child: LayoutBuilder(
-      builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth >= 800;
-        final animatedShell = Column(
-          children: [
-            SmoothExpand(
-              visible: showUpdateBanner,
-              child: showUpdateBanner
-                  ? updateBannerWidget()
-                  : const SizedBox.shrink(),
-            ),
-            Expanded(
-              child: SmoothEntrance(
-                key: ValueKey<int>(widget.navigationShell.currentIndex),
-                duration: const Duration(milliseconds: 190),
-                slideY: 5.0,
-                child: widget.navigationShell,
+        builder: (context, constraints) {
+          final isDesktop = constraints.maxWidth >= 800;
+          final animatedShell = Column(
+            children: [
+              const _UpdateBanner(),
+              Expanded(
+                child: SmoothEntrance(
+                  key: ValueKey<int>(widget.navigationShell.currentIndex),
+                  duration: const Duration(milliseconds: 190),
+                  slideY: 5.0,
+                  child: widget.navigationShell,
+                ),
               ),
-            ),
-          ],
-        );
+            ],
+          );
 
         if (isDesktop) {
           final extended = constraints.maxWidth >= 1040;
@@ -331,6 +240,123 @@ class _AppShellState extends ConsumerState<AppShell> {
         );
       },
     ),
+    );
+  }
+}
+
+class _UpdateBanner extends ConsumerStatefulWidget {
+  const _UpdateBanner();
+
+  @override
+  ConsumerState<_UpdateBanner> createState() => _UpdateBannerState();
+}
+
+class _UpdateBannerState extends ConsumerState<_UpdateBanner> {
+  String? _dismissedVersion;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final updateState = ref.watch(systemUpdateControllerProvider);
+    final res = updateState.lastResult;
+    final updateLatest = res?.latestVersion?.toString();
+    final showUpdateBanner =
+        updateState.hasUpdate &&
+        res != null &&
+        updateLatest != null &&
+        updateLatest != _dismissedVersion;
+
+    if (!showUpdateBanner) {
+      return const SmoothExpand(visible: false, child: SizedBox.shrink());
+    }
+
+    final install = updateState.installState;
+    final isDownloading = install.stage == UpdateInstallStage.downloading;
+    final pct = install.fraction != null
+        ? ' ${(install.fraction! * 100).round()}%'
+        : '';
+    final bannerText = switch (install.stage) {
+      UpdateInstallStage.downloading =>
+        'Скачивание OpenDeck $updateLatest…$pct',
+      UpdateInstallStage.verifying =>
+        'Проверка файла обновления $updateLatest…',
+      UpdateInstallStage.installing => 'Установка обновления $updateLatest…',
+      UpdateInstallStage.needsPermission =>
+        'Нужно разрешение для установки $updateLatest',
+      _ => 'Доступна новая версия OpenDeck Music $updateLatest',
+    };
+
+    return SmoothExpand(
+      visible: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: FrostedGlassBox(
+          borderRadius: 16,
+          blurSigma: 14,
+          borderColor: tokens.accent.withValues(alpha: 0.45),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.system_update_rounded,
+                    color: tokens.accent,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      bannerText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: tokens.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('app-update-banner-action'),
+                    onPressed: () => showInAppUpdateDialog(
+                      context,
+                      ref,
+                      autoStartDownload:
+                          install.stage == UpdateInstallStage.idle &&
+                          res.hasDirectBinaryAsset,
+                    ),
+                    child: Text(
+                      install.isBusy
+                          ? 'Открыть'
+                          : install.stage == UpdateInstallStage.needsPermission
+                          ? 'Разрешить'
+                          : 'Обновить',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Скрыть',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        setState(() => _dismissedVersion = updateLatest),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                  ),
+                ],
+              ),
+              if (install.isBusy) ...[
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: isDownloading ? install.fraction : null,
+                    minHeight: 3.5,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -639,7 +665,7 @@ class _MobileNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final safeIdx = selectedIndex.clamp(0, items.isEmpty ? 0 : items.length - 1);
+    final hasSelection = selectedIndex >= 0 && selectedIndex < items.length;
     final animMs = (220 * tokens.animationScale).round().clamp(0, 420);
 
     return FrostedGlassBox(
@@ -660,11 +686,11 @@ class _MobileNavBar extends StatelessWidget {
             height: 54,
             child: Stack(
               children: [
-                if (count > 0)
+                if (count > 0 && hasSelection)
                   AnimatedPositioned(
                     duration: Duration(milliseconds: animMs),
                     curve: Curves.easeOutCubic,
-                    left: slotWidth * safeIdx,
+                    left: slotWidth * selectedIndex,
                     top: 0,
                     bottom: 0,
                     width: slotWidth,
@@ -693,7 +719,7 @@ class _MobileNavBar extends StatelessWidget {
                       Expanded(
                         child: _MobileNavItem(
                           item: items[i],
-                          selected: i == safeIdx,
+                          selected: i == selectedIndex,
                           onTap: () => onSelected(i),
                         ),
                       ),

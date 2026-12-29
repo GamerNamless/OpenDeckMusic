@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/system/cache_manager_plugin.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/artwork_cache.dart';
@@ -107,9 +108,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final tracksAsync = ref.watch(libraryTracksProvider);
     final allTracks =
         ref.watch(libraryAllTracksProvider).value ?? const <Track>[];
+    final netPolicy = ref.watch(networkPolicyControllerProvider);
 
     final offlineCount = allTracks
-        .where((t) => OfflineCachePolicy.isValidAudioFile(t.localPath))
+        .where((t) => t.localPath != null && t.localPath!.isNotEmpty)
         .length;
     final artistsCount = allTracks.map((t) => t.artist).toSet().length;
     final activeCount = _activeFilterCount(filter);
@@ -404,9 +406,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
                     final track = tracks[index];
-                    final isOfflineReady = OfflineCachePolicy.isValidAudioFile(
-                      track.localPath,
-                    );
+                    final isOfflineReady =
+                        track.localPath != null && track.localPath!.isNotEmpty;
 
                     return HoverLiftCard(
                       borderRadius: tokens.cardRadius,
@@ -425,6 +426,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         leading: _LibraryArt(
                           coverUrl: track.coverUrl,
                           isOffline: isOfflineReady,
+                          proxyUrl: netPolicy.proxyUrl,
+                          dataSaver: netPolicy.dataSaver,
                         ),
                         title: Text(
                           track.title,
@@ -535,10 +538,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 }
 
 class _LibraryArt extends StatelessWidget {
-  const _LibraryArt({required this.coverUrl, required this.isOffline});
+  const _LibraryArt({
+    required this.coverUrl,
+    required this.isOffline,
+    required this.proxyUrl,
+    required this.dataSaver,
+  });
 
   final String? coverUrl;
   final bool isOffline;
+  final String proxyUrl;
+  final bool dataSaver;
 
   @override
   Widget build(BuildContext context) {
@@ -563,10 +573,11 @@ class _LibraryArt extends StatelessWidget {
       child: SizedBox(
         width: 38,
         height: 38,
-        child: Image.network(
-          coverUrl!,
-          cacheWidth: optimalCoverCacheWidth(context, 38),
-          filterQuality: FilterQuality.low,
+        child: CachedArtworkImage(
+          url: coverUrl!,
+          logicalSize: 38,
+          proxyUrl: proxyUrl,
+          dataSaver: dataSaver,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         ),

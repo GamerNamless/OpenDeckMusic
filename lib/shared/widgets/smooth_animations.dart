@@ -431,36 +431,37 @@ class AnimatedSlidingTabs extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 5),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 1.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: i == safeIdx
-                                            ? tokens.accent.withValues(
-                                                alpha: 0.24,
-                                              )
-                                            : tokens.surfaceElevated.withValues(
-                                                alpha: 0.75,
-                                              ),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
+                                    if (items[i].badgeText.trim().isNotEmpty) ...[
+                                      const SizedBox(width: 5),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 1.5,
                                         ),
-                                      ),
-                                      child: Text(
-                                        items[i].badgeText,
-                                        style: TextStyle(
-                                          fontSize: 9.5,
-                                          height: 1.25,
-                                          fontWeight: FontWeight.w700,
+                                        decoration: BoxDecoration(
                                           color: i == safeIdx
-                                              ? tokens.accent
-                                              : tokens.textSecondary,
+                                              ? tokens.accent.withValues(
+                                                  alpha: 0.24,
+                                                )
+                                              : tokens.surfaceElevated
+                                                    .withValues(alpha: 0.75),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          items[i].badgeText,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            height: 1.25,
+                                            fontWeight: FontWeight.w700,
+                                            color: i == safeIdx
+                                                ? tokens.accent
+                                                : tokens.textSecondary,
+                                          ),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
                                 ),
                               ),

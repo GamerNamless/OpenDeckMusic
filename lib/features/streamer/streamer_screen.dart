@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_integration_streamer_overlay/integration_streamer_overlay.dart';
 
 import '../../core/di/kernel_provider.dart';
@@ -25,6 +26,7 @@ class _StreamerScreenState extends ConsumerState<StreamerScreen> {
   StreamerOverlayService? _boundService;
   StreamerOverlayState? _overlayState;
   String? _statusMessage;
+  bool _serverToggleBusy = false;
 
   void _bind(StreamerOverlayService? service) {
     if (identical(service, _boundService)) return;
@@ -55,7 +57,15 @@ class _StreamerScreenState extends ConsumerState<StreamerScreen> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final kernelAsync = ref.watch(kernelProvider);
-    final playerState = ref.watch(playerControllerProvider);
+    final playerSnap = ref.watch(
+      playerControllerProvider.select(
+        (s) => (
+          currentTrack: s.currentTrack,
+          isPlaying: s.isPlaying,
+          duration: s.duration,
+        ),
+      ),
+    );
     final service = kernelAsync.value?.context.tryGet<StreamerOverlayService>(
       StreamerOverlayService.serviceName,
     );
@@ -130,33 +140,42 @@ class _StreamerScreenState extends ConsumerState<StreamerScreen> {
                 ),
               ),
             )
-          : _buildStudio(context, service, _overlayState ?? service.currentState, playerState),
+          : _buildStudio(
+              context,
+              service,
+              _overlayState ?? service.currentState,
+              currentTrack: playerSnap.currentTrack,
+              isPlaying: playerSnap.isPlaying,
+              duration: playerSnap.duration,
+            ),
     );
   }
 
   Widget _buildStudio(
     BuildContext context,
     StreamerOverlayService service,
-    StreamerOverlayState state,
-    PlayerUiState playerState,
-  ) {
+    StreamerOverlayState state, {
+    required Track? currentTrack,
+    required bool isPlaying,
+    required Duration duration,
+  }) {
     final tokens = context.tokens;
     final cfg = state.config;
     final previewTrack = state.nowPlaying ??
-        (playerState.currentTrack != null
+        (currentTrack != null
             ? StreamerNowPlaying(
-                title: playerState.currentTrack!.title,
-                artist: playerState.currentTrack!.artist,
-                album: playerState.currentTrack!.album,
-                coverUrl: playerState.currentTrack!.coverUrl,
-                source: playerState.currentTrack!.source,
-                sourceLabel: playerState.currentTrack!.source,
-                isPlaying: playerState.isPlaying,
-                positionMs: playerState.position.inMilliseconds,
-                durationMs: playerState.duration.inMilliseconds,
-                bpm: playerState.currentTrack!.bpm,
-                year: playerState.currentTrack!.year,
-                tags: playerState.currentTrack!.effectiveTags,
+                title: currentTrack.title,
+                artist: currentTrack.artist,
+                album: currentTrack.album,
+                coverUrl: currentTrack.coverUrl,
+                source: currentTrack.source,
+                sourceLabel: currentTrack.source,
+                isPlaying: isPlaying,
+                positionMs: 0,
+                durationMs: duration.inMilliseconds,
+                bpm: currentTrack.bpm,
+                year: currentTrack.year,
+                tags: currentTrack.effectiveTags,
                 alertTriggerId: 0,
               )
             : const StreamerNowPlaying(
@@ -274,13 +293,22 @@ class _StreamerScreenState extends ConsumerState<StreamerScreen> {
                       Switch(
                         key: const Key('streamer-server-switch'),
                         value: state.isRunning,
-                        onChanged: (enabled) async {
-                          if (enabled) {
-                            await service.startServer();
-                          } else {
-                            await service.stopServer();
-                          }
-                        },
+                        onChanged: _serverToggleBusy
+                            ? null
+                            : (enabled) async {
+                                setState(() => _serverToggleBusy = true);
+                                try {
+                                  if (enabled) {
+                                    await service.startServer();
+                                  } else {
+                                    await service.stopServer();
+                                  }
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _serverToggleBusy = false);
+                                  }
+                                }
+                              },
                       ),
                     ],
                   ),
@@ -568,10 +596,12 @@ class _LiveStreamerAlertPreview extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (config.showSourceIcon) ...[
+                            if (config.showSourceIcon)
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
@@ -604,8 +634,6 @@ class _LiveStreamerAlertPreview extends StatelessWidget {
                                   ],
                                 ),
                               ),
-                              const SizedBox(width: 6),
-                            ],
                             Text(
                               track.isPlaying ? 'СЕЙЧАС ИГРАЕТ' : 'НА ПАУЗЕ',
                               style: const TextStyle(

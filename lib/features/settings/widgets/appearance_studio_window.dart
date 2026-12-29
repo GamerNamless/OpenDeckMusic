@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -51,6 +52,7 @@ class _AppearanceStudioShellState
   int _selectedTab = 0;
   String? _statusMessage;
   late final AppearanceSettings _initialSnapshot;
+  late final String _initialSnapshotJson;
 
   static const _tabs = <SlidingTabItem>[
     SlidingTabItem(
@@ -84,38 +86,15 @@ class _AppearanceStudioShellState
   void initState() {
     super.initState();
     _initialSnapshot = ref.read(appearanceProvider);
+    _initialSnapshotJson = jsonEncode(_initialSnapshot.toJson());
   }
 
   Future<void> _saveCurrentStyle(AppearanceSettings current) async {
-    final ctrl = TextEditingController();
     final name = await showDialog<String?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Сохранить свой стиль'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Название стиля',
-            hintText: 'Например: Неон Ночь',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.of(ctx).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
+      builder: (_) => const _StudioSaveStyleDialog(),
     );
-    ctrl.dispose();
-    if (name == null || name.trim().isEmpty) return;
+    if (name == null || name.trim().isEmpty || !mounted) return;
     ref.read(savedStylesProvider.notifier).saveStyle(name, current);
     ref.read(appLogHubProvider).info('Theme', 'Сохранён стиль: $name');
     if (mounted) {
@@ -147,39 +126,21 @@ class _AppearanceStudioShellState
   }
 
   Future<void> _importJson() async {
-    final ctrl = TextEditingController();
     final raw = await showDialog<String?>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Загрузить стиль (JSON)'),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 5,
-          decoration: const InputDecoration(
-            hintText: 'Вставьте JSON стиля или путь к .json файлу…',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(ctrl.text),
-            child: const Text('Применить'),
-          ),
-        ],
-      ),
+      builder: (_) => const _StudioImportStyleDialog(),
     );
-    ctrl.dispose();
-    if (raw == null || raw.trim().isEmpty) return;
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
     var payload = raw.trim();
-    if (!payload.startsWith('{') && File(payload).existsSync()) {
+    if (!payload.startsWith('{')) {
       try {
-        payload = File(payload).readAsStringSync();
+        final file = File(payload);
+        if (await file.exists()) {
+          payload = await file.readAsString();
+        }
       } catch (_) {}
     }
+    if (!mounted) return;
     final ok = ref.read(appearanceProvider.notifier).importStyleJson(payload);
     if (mounted) {
       setState(() {
@@ -209,18 +170,7 @@ class _AppearanceStudioShellState
     final appearance = ref.watch(appearanceProvider);
     final notifier = ref.read(appearanceProvider.notifier);
     final savedStyles = ref.watch(savedStylesProvider);
-    final hasChanges =
-        appearance.accentColor != _initialSnapshot.accentColor ||
-        appearance.secondaryColor != _initialSnapshot.secondaryColor ||
-        appearance.backgroundStyle != _initialSnapshot.backgroundStyle ||
-        appearance.surfaceStyle != _initialSnapshot.surfaceStyle ||
-        appearance.miniPlayerStyle != _initialSnapshot.miniPlayerStyle ||
-        appearance.cardRadius != _initialSnapshot.cardRadius ||
-        appearance.buttonRadius != _initialSnapshot.buttonRadius ||
-        appearance.coverShape != _initialSnapshot.coverShape ||
-        appearance.uiScaleFactor != _initialSnapshot.uiScaleFactor ||
-        appearance.glowIntensity != _initialSnapshot.glowIntensity ||
-        appearance.customCanvasColor != _initialSnapshot.customCanvasColor;
+    final hasChanges = jsonEncode(appearance.toJson()) != _initialSnapshotJson;
 
     final tabsBar = Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -1211,6 +1161,93 @@ class _StudioStyleCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _StudioSaveStyleDialog extends StatefulWidget {
+  const _StudioSaveStyleDialog();
+
+  @override
+  State<_StudioSaveStyleDialog> createState() => _StudioSaveStyleDialogState();
+}
+
+class _StudioSaveStyleDialogState extends State<_StudioSaveStyleDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сохранить свой стиль'),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Название стиля',
+          hintText: 'Например: Неон Ночь',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
+class _StudioImportStyleDialog extends StatefulWidget {
+  const _StudioImportStyleDialog();
+
+  @override
+  State<_StudioImportStyleDialog> createState() =>
+      _StudioImportStyleDialogState();
+}
+
+class _StudioImportStyleDialogState extends State<_StudioImportStyleDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Загрузить стиль (JSON)'),
+      content: TextField(
+        controller: _ctrl,
+        maxLines: 5,
+        decoration: const InputDecoration(
+          hintText: 'Вставьте JSON стиля или путь к .json файлу…',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Применить'),
+        ),
+      ],
     );
   }
 }

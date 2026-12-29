@@ -70,13 +70,62 @@ class _FallbackDartBpmService implements BpmAnalyzerService {
     try {
       final bytes = File(filePath).readAsBytesSync();
       if (bytes.length < 44) return 0.0;
+      // Validate RIFF / WAVE header and scan subchunks properly so files with
+      // LIST/INFO/JUNK/bext chunks before `data` decode accurately.
+      if (bytes[0] != 0x52 ||
+          bytes[1] != 0x49 ||
+          bytes[2] != 0x46 ||
+          bytes[3] != 0x46 ||
+          bytes[8] != 0x57 ||
+          bytes[9] != 0x41 ||
+          bytes[10] != 0x56 ||
+          bytes[11] != 0x45) {
+        return 0.0;
+      }
       final bd = ByteData.sublistView(bytes);
-      final channels = bd.getUint16(22, Endian.little);
-      final sampleRate = bd.getUint32(24, Endian.little);
-      final bitsPerSample = bd.getUint16(34, Endian.little);
-      if (channels <= 0 || sampleRate <= 0 || bitsPerSample != 16) return 0.0;
+      var channels = 0;
+      var sampleRate = 0;
+      var bitsPerSample = 0;
+      var audioFormat = 0;
+      var dataOffset = -1;
+      var dataSize = 0;
+
+      var pos = 12;
+      while (pos + 8 <= bytes.length) {
+        final chunkId = String.fromCharCodes(bytes.sublist(pos, pos + 4));
+        final chunkSize = bd.getUint32(pos + 4, Endian.little);
+        final payloadStart = pos + 8;
+        final payloadEnd = math.min(bytes.length, payloadStart + chunkSize);
+
+        if (chunkId == 'fmt ' && payloadEnd - payloadStart >= 16) {
+          audioFormat = bd.getUint16(payloadStart, Endian.little);
+          channels = bd.getUint16(payloadStart + 2, Endian.little);
+          sampleRate = bd.getUint32(payloadStart + 4, Endian.little);
+          bitsPerSample = bd.getUint16(payloadStart + 14, Endian.little);
+        } else if (chunkId == 'data') {
+          dataOffset = payloadStart;
+          dataSize = payloadEnd - payloadStart;
+          break;
+        }
+        // RIFF chunks are word-aligned (padded to even byte boundary).
+        final step = 8 + chunkSize + (chunkSize.isOdd ? 1 : 0);
+        if (step <= 0) break;
+        pos += step;
+      }
+
+      if (audioFormat != 1 ||
+          channels <= 0 ||
+          channels > 16 ||
+          sampleRate < 8000 ||
+          sampleRate > 384000 ||
+          bitsPerSample != 16 ||
+          dataOffset < 0 ||
+          dataSize <= 0) {
+        return 0.0;
+      }
+      final frameBytes = 2 * channels;
       final maxSamples = math.min(
-        (bytes.length - 44) ~/ (2 * channels),
+        dataSize ~/ frameBytes,
         sampleRate * 30,
       );
       if (maxSamples < 2048) return 0.0;
@@ -84,7 +133,7 @@ class _FallbackDartBpmService implements BpmAnalyzerService {
       for (var i = 0; i < maxSamples; i++) {
         var sum = 0.0;
         for (var ch = 0; ch < channels; ch++) {
-          final offset = 44 + (i * channels + ch) * 2;
+          final offset = dataOffset + (i * channels + ch) * 2;
           sum += bd.getInt16(offset, Endian.little) / 32768.0;
         }
         pcm[i] = sum / channels;

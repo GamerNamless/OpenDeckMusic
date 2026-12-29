@@ -1,6 +1,6 @@
 # 📘 OpenDeck Music — Полное техническое руководство разработчика
 
-> Актуально для версии **2.0.0** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
+> Актуально для версии **2.0.1** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
 
 ---
 

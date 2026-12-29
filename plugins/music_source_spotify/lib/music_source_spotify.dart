@@ -29,11 +29,13 @@ class SpotifyMusicSource implements MusicSource {
   static const defaultCallbackUri = 'http://127.0.0.1:43821/callback';
   static const clientIdVaultKey = 'spotify_client_id';
   static const publicLinksToken = '__opendeck_spotify_public_links__';
+  static const Duration _httpTimeout = Duration(seconds: 15);
 
   bool get hasCustomClientId =>
       clientId.trim().isNotEmpty && clientId.trim() != placeholderClientId;
 
   final Map<String, Playlist> _publicPlaylistCache = <String, Playlist>{};
+  Future<bool>? _refreshInFlight;
 
   final http.Client _http;
   final TokenVault _vault;
@@ -64,9 +66,13 @@ class SpotifyMusicSource implements MusicSource {
   @override
   Future<bool> isAuthenticated() async {
     final session = await _vault.readSession(id);
-    return session != null &&
-        session.accessToken.isNotEmpty &&
-        !session.isExpired;
+    if (session == null || session.accessToken.isEmpty) return false;
+    if (!session.isExpired) return true;
+    final hasRefreshToken =
+        session.refreshToken != null && session.refreshToken!.isNotEmpty;
+    final hasSpDcCookie =
+        session.cookies != null && session.cookies!.contains('sp_dc=');
+    return hasRefreshToken || hasSpDcCookie;
   }
 
   @override
@@ -171,7 +177,13 @@ class SpotifyMusicSource implements MusicSource {
 
     final redirectUsed =
         result.resolvedRedirectUri ??
-        callbackUri.replace(queryParameters: const <String, String>{}).toString();
+        Uri(
+          scheme: callbackUri.scheme,
+          userInfo: callbackUri.userInfo,
+          host: callbackUri.host,
+          port: callbackUri.hasPort ? callbackUri.port : null,
+          path: callbackUri.path,
+        ).toString();
 
     await _exchangeAuthorizationCode(
       code: code,
@@ -186,20 +198,22 @@ class SpotifyMusicSource implements MusicSource {
     required String redirectUri,
   }) async {
     final tokenUri = Uri.parse('$accountsBaseUrl/api/token');
-    final response = await _http.post(
-      tokenUri,
-      headers: const <String, String>{
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json',
-      },
-      body: <String, String>{
-        'grant_type': 'authorization_code',
-        'client_id': clientId,
-        'code': code,
-        'redirect_uri': redirectUri,
-        'code_verifier': codeVerifier,
-      },
-    );
+    final response = await _http
+        .post(
+          tokenUri,
+          headers: const <String, String>{
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Accept': 'application/json',
+          },
+          body: <String, String>{
+            'grant_type': 'authorization_code',
+            'client_id': clientId,
+            'code': code,
+            'redirect_uri': redirectUri,
+            'code_verifier': codeVerifier,
+          },
+        )
+        .timeout(_httpTimeout);
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException(
@@ -208,7 +222,13 @@ class SpotifyMusicSource implements MusicSource {
       );
     }
 
-    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Spotify token response is not a JSON object.');
+    }
+    final json = decoded;
     final accessToken = json['access_token'] as String?;
     if (accessToken == null || accessToken.isEmpty) {
       throw StateError('Spotify token response missing access_token.');
@@ -231,7 +251,17 @@ class SpotifyMusicSource implements MusicSource {
 
   /// Refreshes an expired session using either `sp_dc` cookie (Free Web Player)
   /// or PKCE `refresh_token` without `client_secret`.
-  Future<bool> refreshAccessToken() async {
+  Future<bool> refreshAccessToken() {
+    final inFlight = _refreshInFlight;
+    if (inFlight != null) return inFlight;
+    final future = _refreshAccessTokenImpl().whenComplete(() {
+      _refreshInFlight = null;
+    });
+    _refreshInFlight = future;
+    return future;
+  }
+
+  Future<bool> _refreshAccessTokenImpl() async {
     final current = await _vault.readSession(id);
     if (current?.cookies != null && current!.cookies!.contains('sp_dc=')) {
       final spDc = _extractSpDcCookie(current.cookies!);
@@ -258,43 +288,52 @@ class SpotifyMusicSource implements MusicSource {
       return false;
     }
 
-    final tokenUri = Uri.parse('$accountsBaseUrl/api/token');
-    final response = await _http.post(
-      tokenUri,
-      headers: const <String, String>{
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Accept': 'application/json',
-      },
-      body: <String, String>{
-        'grant_type': 'refresh_token',
-        'client_id': clientId,
-        'refresh_token': refreshToken,
-      },
-    );
+    try {
+      final tokenUri = Uri.parse('$accountsBaseUrl/api/token');
+      final response = await _http
+          .post(
+            tokenUri,
+            headers: const <String, String>{
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Accept': 'application/json',
+            },
+            body: <String, String>{
+              'grant_type': 'refresh_token',
+              'client_id': clientId,
+              'refresh_token': refreshToken,
+            },
+          )
+          .timeout(_httpTimeout);
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        return false;
+      }
+
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is! Map<String, dynamic>) return false;
+      final accessToken = decoded['access_token'] as String?;
+      if (accessToken == null || accessToken.isEmpty) {
+        return false;
+      }
+      final expiresIn = (decoded['expires_in'] as num?)?.toInt();
+
+      await _vault.saveSession(
+        id,
+        AuthSession(
+          accessToken: accessToken,
+          refreshToken: (decoded['refresh_token'] as String?) ?? refreshToken,
+          expiresAt: expiresIn != null
+              ? DateTime.now().toUtc().add(Duration(seconds: expiresIn))
+              : null,
+          accountId: current?.accountId,
+        ),
+      );
+      return true;
+    } catch (_) {
       return false;
     }
-
-    final json = jsonDecode(response.body) as Map<String, dynamic>;
-    final accessToken = json['access_token'] as String?;
-    if (accessToken == null || accessToken.isEmpty) {
-      return false;
-    }
-    final expiresIn = (json['expires_in'] as num?)?.toInt();
-
-    await _vault.saveSession(
-      id,
-      AuthSession(
-        accessToken: accessToken,
-        refreshToken: (json['refresh_token'] as String?) ?? refreshToken,
-        expiresAt: expiresIn != null
-            ? DateTime.now().toUtc().add(Duration(seconds: expiresIn))
-            : null,
-        accountId: current?.accountId,
-      ),
-    );
-    return true;
   }
 
   @override
@@ -427,13 +466,15 @@ class SpotifyMusicSource implements MusicSource {
   Future<void> _validateManualToken(String token) async {
     final uri = Uri.parse('$baseUrl/me');
     try {
-      final response = await _http.get(
-        uri,
-        headers: <String, String>{
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      );
+      final response = await _http
+          .get(
+            uri,
+            headers: <String, String>{
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(_httpTimeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw StateError(
           'Токен Spotify отклонён сервером (HTTP ${response.statusCode}). '
@@ -654,6 +695,17 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Future<Track> getTrack(String trackId) async {
+    final session = await _vault.readSession(id);
+    if (session?.accessToken == publicLinksToken) {
+      for (final pl in _publicPlaylistCache.values) {
+        for (final t in pl.tracks) {
+          if (t.sourceId == trackId) return t;
+        }
+      }
+      throw StateError(
+        'Spotify track "$trackId" is unavailable in public links mode.',
+      );
+    }
     final json = await _getJson('/tracks/$trackId?market=from_token');
     final track = _mapAndFilterItem(json);
     if (track == null) {
@@ -664,7 +716,30 @@ class SpotifyMusicSource implements MusicSource {
 
   @override
   Future<void> toggleLike(String trackId, {required bool liked}) async {
-    final token = (await _vault.readSession(id))?.accessToken;
+    await _toggleLikeInternal(trackId, liked: liked, allowRefresh: true);
+  }
+
+  Future<void> _toggleLikeInternal(
+    String trackId, {
+    required bool liked,
+    required bool allowRefresh,
+  }) async {
+    var session = await _vault.readSession(id);
+    if (session == null || session.accessToken.isEmpty) {
+      throw StateError('Spotify is not authenticated.');
+    }
+    if (session.accessToken == publicLinksToken) {
+      throw StateError(
+        'Лайки Spotify недоступны в режиме публичных ссылок без авторизации.',
+      );
+    }
+    if (session.isExpired && allowRefresh) {
+      final refreshed = await refreshAccessToken();
+      if (refreshed) {
+        session = await _vault.readSession(id);
+      }
+    }
+    final token = session?.accessToken;
     if (token == null || token.isEmpty) {
       throw StateError('Spotify is not authenticated.');
     }
@@ -674,8 +749,14 @@ class SpotifyMusicSource implements MusicSource {
       'Accept': 'application/json',
     };
     final response = liked
-        ? await _http.put(uri, headers: headers)
-        : await _http.delete(uri, headers: headers);
+        ? await _http.put(uri, headers: headers).timeout(_httpTimeout)
+        : await _http.delete(uri, headers: headers).timeout(_httpTimeout);
+    if (response.statusCode == 401 && allowRefresh) {
+      final refreshed = await refreshAccessToken();
+      if (refreshed) {
+        return _toggleLikeInternal(trackId, liked: liked, allowRefresh: false);
+      }
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException(
         'Spotify API error (${response.statusCode})',
@@ -712,7 +793,13 @@ class SpotifyMusicSource implements MusicSource {
     );
     final m = RegExp(r'(?:^|;\s*)sp_dc=([^;\s]+)').firstMatch(trimmed);
     if (m != null) return m.group(1)?.trim();
-    if (!trimmed.contains('=') && !trimmed.contains(' ') && trimmed.length > 20) {
+    final looksLikeCookiePair = RegExp(r'^[A-Za-z0-9_-]{1,32}=').hasMatch(
+      trimmed,
+    );
+    if (!looksLikeCookiePair &&
+        !trimmed.contains(';') &&
+        !trimmed.contains(' ') &&
+        trimmed.length > 20) {
       return trimmed;
     }
     return null;
@@ -724,23 +811,29 @@ class SpotifyMusicSource implements MusicSource {
     final uri = Uri.parse(
       'https://open.spotify.com/get_access_token?reason=transport&productType=web_player',
     );
-    final res = await _http.get(
-      uri,
-      headers: <String, String>{
-        'Cookie': 'sp_dc=$spDc',
-        'Accept': 'application/json',
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-            '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-      },
-    );
+    final res = await _http
+        .get(
+          uri,
+          headers: <String, String>{
+            'Cookie': 'sp_dc=$spDc',
+            'Accept': 'application/json',
+            'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+          },
+        )
+        .timeout(_httpTimeout);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw StateError(
         'Spotify отклонил sp_dc cookie (HTTP ${res.statusCode}). '
         'Попробуйте режим «Публичные ссылки» — он работает вообще без входа и Premium!',
       );
     }
-    final json = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+    final decoded = jsonDecode(utf8.decode(res.bodyBytes, allowMalformed: true));
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Spotify web token response is not a JSON object.');
+    }
+    final json = decoded;
     final token = (json['accessToken'] as String?)?.trim() ?? '';
     if (token.isEmpty || json['isAnonymous'] == true) {
       throw StateError(
@@ -801,17 +894,19 @@ class SpotifyMusicSource implements MusicSource {
   }) async {
     try {
       final uri = Uri.parse('https://open.spotify.com/embed/$type/$entityId');
-      final res = await _http.get(
-        uri,
-        headers: const <String, String>{
-          'Accept': 'text/html,application/xhtml+xml',
-          'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-              '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-        },
-      );
+      final res = await _http
+          .get(
+            uri,
+            headers: const <String, String>{
+              'Accept': 'text/html,application/xhtml+xml',
+              'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                  '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+            },
+          )
+          .timeout(_httpTimeout);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      final html = utf8.decode(res.bodyBytes);
+      final html = utf8.decode(res.bodyBytes, allowMalformed: true);
       final match = RegExp(
         r'<script[^>]+id="__NEXT_DATA__"[^>]*>(.*?)</script>',
         dotAll: true,
@@ -837,6 +932,11 @@ class SpotifyMusicSource implements MusicSource {
       final tracks = <Track>[];
       for (final item in trackList.whereType<Map<String, dynamic>>()) {
         final uriStr = (item['uri'] as String?) ?? '';
+        if (filterAdsEnabled &&
+            uriStr.isNotEmpty &&
+            !uriStr.startsWith('spotify:track:')) {
+          continue;
+        }
         final tid = uriStr.contains(':')
             ? uriStr.split(':').last
             : ((item['uid'] as String?) ?? '');
@@ -844,6 +944,10 @@ class SpotifyMusicSource implements MusicSource {
         final artist = (item['subtitle'] as String?)?.trim() ?? 'Spotify Artist';
         if (tid.isEmpty || title.isEmpty) continue;
         final previewUrl = item['audioPreview']?['url'] as String?;
+        final previewUri =
+            (previewUrl != null && previewUrl.isNotEmpty)
+                ? Uri.tryParse(previewUrl)
+                : null;
         final durationMs = (item['duration'] as num?)?.toInt();
         tracks.add(
           Track(
@@ -855,8 +959,8 @@ class SpotifyMusicSource implements MusicSource {
             coverUrl: cover,
             durationMs: durationMs,
             explicit: item['isExplicit'] == true,
-            playbackSource: previewUrl != null && previewUrl.isNotEmpty
-                ? PreviewStreamSource(Uri.parse(previewUrl))
+            playbackSource: previewUri != null
+                ? PreviewStreamSource(previewUri)
                 : ExternalConnectSource('spotify:track:$tid'),
           ),
         );
@@ -884,17 +988,29 @@ class SpotifyMusicSource implements MusicSource {
     Uri uri, {
     bool allowRefresh = true,
   }) async {
-    final token = (await _vault.readSession(id))?.accessToken;
+    var session = await _vault.readSession(id);
+    if (session == null || session.accessToken.isEmpty) {
+      throw StateError('Spotify is not authenticated.');
+    }
+    if (session.isExpired && allowRefresh) {
+      final refreshed = await refreshAccessToken();
+      if (refreshed) {
+        session = await _vault.readSession(id);
+      }
+    }
+    final token = session?.accessToken;
     if (token == null || token.isEmpty) {
       throw StateError('Spotify is not authenticated.');
     }
-    final response = await _http.get(
-      uri,
-      headers: <String, String>{
-        'Authorization': 'Bearer $token',
-        'Accept': 'application/json',
-      },
-    );
+    final response = await _http
+        .get(
+          uri,
+          headers: <String, String>{
+            'Authorization': 'Bearer $token',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(_httpTimeout);
     if (response.statusCode == 401 && allowRefresh) {
       final refreshed = await refreshAccessToken();
       if (refreshed) {
@@ -914,7 +1030,13 @@ class SpotifyMusicSource implements MusicSource {
         uri,
       );
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException('Spotify API returned non-object JSON for $uri');
+    }
+    return decoded;
   }
 }
 

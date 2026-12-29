@@ -36,6 +36,7 @@ class FlutterWindow : public Win32Window {
   static constexpr UINT kTrayIconId = 1001;
   static constexpr UINT_PTR kTrayRetryTimerId = 2001;
   static constexpr UINT_PTR kTrayHealthTimerId = 2002;
+  static constexpr UINT_PTR kPopupDeactivateTimerId = 2003;
   static constexpr int kMaxTrayRetries = 45;
   static constexpr int kPopupBaseW = 404;
   static constexpr int kPopupBaseH = 168;
@@ -83,6 +84,7 @@ class FlutterWindow : public Win32Window {
   void HideWindowToTray();
   void RestoreWindowFromTray();
   void UpdateTrayTooltip(const std::string& utf8_text);
+  bool IsTrayIconRegisteredInShell() const;
   bool QueryTrayIconRect(RECT* out_rect) const;
   void RegisterGlobalHotkeys();
   void UnregisterGlobalHotkeys();
@@ -115,6 +117,7 @@ class FlutterWindow : public Win32Window {
   bool minimize_to_tray_on_close_ = true;
   bool global_hotkeys_enabled_ = true;
   bool hotkeys_registered_ = false;
+  bool registered_hotkey_flags_[8]{};
   bool force_quit_ = false;
   bool tray_tip_shown_once_ = false;
   bool is_muted_ = false;
@@ -125,6 +128,8 @@ class FlutterWindow : public Win32Window {
   HWND tray_popup_hwnd_ = nullptr;
   HICON app_icon_big_ = nullptr;
   HICON app_icon_small_ = nullptr;
+  bool app_icon_small_owned_ = false;
+  std::wstring tray_tip_ = L"OpenDeck Music";
   std::wstring track_title_ = L"OpenDeck Music";
   std::wstring track_artist_ =
       L"\u041f\u043b\u0435\u0435\u0440 \u043d\u0435 \u0430\u043a\u0442\u0438\u0432\u0435\u043d";

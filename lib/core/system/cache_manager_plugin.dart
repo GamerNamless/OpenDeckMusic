@@ -12,6 +12,7 @@ import '../di/database_provider.dart';
 import '../di/kernel_provider.dart';
 import '../logging/app_logger.dart';
 import '../update/system_update_plugin.dart';
+import '../update/update_installer.dart';
 
 enum CacheBucketKind {
   tempAndUpdates(
@@ -194,6 +195,9 @@ class CacheManagerService {
 
   final ValueNotifier<CacheManagerState> state;
   bool _disposed = false;
+  Future<void>? _prefsLoadFuture;
+
+  bool get isDisposed => _disposed;
 
   static String _normalizePath(String raw) {
     var normalized = File(raw).absolute.path.replaceAll('\\', '/');
@@ -237,7 +241,11 @@ class CacheManagerService {
     }
   }
 
-  Future<void> loadPreferences() async {
+  Future<void> loadPreferences() {
+    return _prefsLoadFuture ??= _loadPreferencesImpl();
+  }
+
+  Future<void> _loadPreferencesImpl() async {
     final support = await _safeSupportDir();
     if (support == null || _disposed) return;
     try {
@@ -280,6 +288,17 @@ class CacheManagerService {
     }
   }
 
+  static List<Directory> _dedupeDirs(List<Directory> dirs) {
+    final seen = <String>{};
+    final out = <Directory>[];
+    for (final d in dirs) {
+      if (seen.add(_normalizePath(d.path))) {
+        out.add(d);
+      }
+    }
+    return out;
+  }
+
   List<Directory> _tempSubdirs(Directory? tempDir, Directory? cacheDir) {
     final dirs = <Directory>[];
     final updateBusy = isUpdateBusy?.call() ?? false;
@@ -296,7 +315,7 @@ class CacheManagerService {
         Directory('${cacheDir.path}${Platform.pathSeparator}media-temp'),
       );
     }
-    return dirs;
+    return _dedupeDirs(dirs);
   }
 
   List<Directory> _imageSubdirs(Directory? cacheDir, Directory? tempDir) {
@@ -313,7 +332,7 @@ class CacheManagerService {
         Directory('${tempDir.path}${Platform.pathSeparator}opendeck_covers'),
       );
     }
-    return dirs;
+    return _dedupeDirs(dirs);
   }
 
   List<Directory> _logSubdirs(Directory? supportDir, Directory? cacheDir) {
@@ -327,7 +346,7 @@ class CacheManagerService {
     if (cacheDir != null) {
       dirs.add(Directory('${cacheDir.path}${Platform.pathSeparator}logs'));
     }
-    return dirs;
+    return _dedupeDirs(dirs);
   }
 
   static const _audioExtensions = <String>{
@@ -359,9 +378,13 @@ class CacheManagerService {
     return files;
   }
 
-  Future<CacheScanSummary> scan() async {
+  Future<CacheScanSummary> scan({bool clearMessage = true}) async {
+    if (_prefsLoadFuture != null) await _prefsLoadFuture;
     if (_disposed) return state.value.summary;
-    state.value = state.value.copyWith(isScanning: true, clearMessage: true);
+    state.value = state.value.copyWith(
+      isScanning: true,
+      clearMessage: clearMessage,
+    );
     try {
       final tempDir = await _safeTempDir();
       final cacheDir = await _safeAudioCacheDir();
@@ -413,9 +436,12 @@ class CacheManagerService {
       var audioCount = 0;
       var protectedBytes = 0;
       var protectedCount = 0;
-      final protectedSet =
-          (await protectedPathsProvider?.call(state.value.pinnedTrackKeys)) ??
-          const <String>{};
+      Set<String> protectedSet = const <String>{};
+      try {
+        protectedSet =
+            (await protectedPathsProvider?.call(state.value.pinnedTrackKeys)) ??
+            const <String>{};
+      } catch (_) {}
       final normalizedProtected = protectedSet.map(_normalizePath).toSet();
 
       if (cacheDir != null && cacheDir.existsSync()) {
@@ -493,7 +519,8 @@ class CacheManagerService {
     required Set<CacheBucketKind> buckets,
     bool allowDeleteUnprotectedAudio = false,
   }) async {
-    if (_disposed) {
+    if (_prefsLoadFuture != null) await _prefsLoadFuture;
+    if (_disposed || state.value.isCleaning) {
       return const CacheCleanupResult(
         removedFiles: 0,
         freedBytes: 0,
@@ -554,34 +581,47 @@ class CacheManagerService {
           allowDeleteUnprotectedAudio &&
           cacheDir != null &&
           cacheDir.existsSync()) {
-        final protectedSet =
-            (await protectedPathsProvider?.call(state.value.pinnedTrackKeys)) ??
-            const <String>{};
-        final normalizedProtected = protectedSet.map(_normalizePath).toSet();
-
-        for (final entity in cacheDir.listSync(
-          recursive: false,
-          followLinks: false,
-        )) {
-          if (entity is! File) continue;
-          if (!_isAudioFile(entity)) continue;
-          if (!isStrictlyInside(entity.path, cacheDir.path)) continue;
-          if (normalizedProtected.contains(_normalizePath(entity.path))) {
-            skippedProtected++;
-            continue;
-          }
-          try {
-            final len = entity.lengthSync();
-            final absPath = entity.absolute.path;
-            entity.deleteSync();
-            removedAudioPaths.add(absPath);
-            removedFiles++;
-            freedBytes += len;
-          } catch (_) {}
+        // Fail-closed: if the protection list (likes/playlists/pinned) cannot
+        // be resolved from Isar, NEVER risk deleting protected offline tracks.
+        Set<String>? protectedSet;
+        try {
+          protectedSet = protectedPathsProvider == null
+              ? const <String>{}
+              : await protectedPathsProvider!(state.value.pinnedTrackKeys);
+        } catch (err) {
+          logHub?.warning(
+            'CacheManager',
+            'Очистка аудиокэша отменена: не удалось проверить защищённые треки ($err)',
+          );
+          protectedSet = null;
         }
+        if (protectedSet != null) {
+          final normalizedProtected = protectedSet.map(_normalizePath).toSet();
 
-        if (removedAudioPaths.isNotEmpty) {
-          await onAudioCacheFilesRemoved?.call(removedAudioPaths);
+          for (final entity in cacheDir.listSync(
+            recursive: false,
+            followLinks: false,
+          )) {
+            if (entity is! File) continue;
+            if (!_isAudioFile(entity)) continue;
+            if (!isStrictlyInside(entity.path, cacheDir.path)) continue;
+            if (normalizedProtected.contains(_normalizePath(entity.path))) {
+              skippedProtected++;
+              continue;
+            }
+            try {
+              final len = entity.lengthSync();
+              final absPath = entity.absolute.path;
+              entity.deleteSync();
+              removedAudioPaths.add(absPath);
+              removedFiles++;
+              freedBytes += len;
+            } catch (_) {}
+          }
+
+          if (removedAudioPaths.isNotEmpty) {
+            await onAudioCacheFilesRemoved?.call(removedAudioPaths);
+          }
         }
       }
 
@@ -594,7 +634,7 @@ class CacheManagerService {
       if (!_disposed) {
         state.value = state.value.copyWith(isCleaning: false, lastMessage: msg);
       }
-      await scan();
+      await scan(clearMessage: false);
       return CacheCleanupResult(
         removedFiles: removedFiles,
         freedBytes: freedBytes,
@@ -638,6 +678,7 @@ class CacheManagerService {
 class CacheManagerPlugin implements Plugin {
   CacheManagerPlugin({
     this.logHub,
+    this.audioCacheDirProvider,
     this.protectedPathsProvider,
     this.onAudioCacheFilesRemoved,
     this.allowAutoTempClean = false,
@@ -647,6 +688,7 @@ class CacheManagerPlugin implements Plugin {
   static const serviceName = CacheManagerService.serviceName;
 
   final AppLogHub? logHub;
+  final Future<Directory> Function()? audioCacheDirProvider;
   final Future<Set<String>> Function(Set<String> pinnedKeys)?
   protectedPathsProvider;
   final Future<void> Function(Set<String> removedPaths)?
@@ -670,16 +712,20 @@ class CacheManagerPlugin implements Plugin {
       autoCleanTempOnStart: autoCleanTemp,
       maxUnprotectedAudioMb: maxAudioMb,
       logHub: logHub,
+      audioCacheDirProvider: audioCacheDirProvider,
       protectedPathsProvider: protectedPathsProvider,
       onAudioCacheFilesRemoved: onAudioCacheFilesRemoved,
-      isUpdateBusy: () =>
-          ctx
-              .tryGet<SystemUpdateService>(SystemUpdatePlugin.serviceName)
-              ?.state
-              .value
-              .installState
-              .isBusy ??
-          false,
+      isUpdateBusy: () {
+        final installState = ctx
+            .tryGet<SystemUpdateService>(SystemUpdatePlugin.serviceName)
+            ?.state
+            .value
+            .installState;
+        if (installState == null) return false;
+        return installState.isBusy ||
+            installState.stage == UpdateInstallStage.needsPermission ||
+            installState.stage == UpdateInstallStage.readyToOpen;
+      },
     );
 
     ctx.effect(() {
@@ -709,31 +755,30 @@ class CacheManagerPlugin implements Plugin {
 }
 
 /// Resolves protected audio cache paths (liked tracks, tracks inside playlists,
-/// and explicitly pinned track keys) from Isar.
+/// and explicitly pinned track keys) from Isar. Throws on DB failure so cleanup
+/// fails closed instead of treating all offline tracks as unprotected.
 final protectedAudioPathsProvider =
     Provider<Future<Set<String>> Function(Set<String>)>((ref) {
       return (Set<String> pinnedKeys) async {
         final protected = <String>{};
-        try {
-          final isar = await ref.read(isarServiceProvider.future);
-          final likes = isar
-              .getLikesSync(onlyLiked: true)
-              .map((l) => l.likeKey)
-              .toSet();
-          final inPlaylists = <String>{};
-          for (final pl in isar.getPlaylistsSync()) {
-            inPlaylists.addAll(pl.trackKeys);
+        final isar = await ref.read(isarServiceProvider.future);
+        final likes = isar
+            .getLikesSync(onlyLiked: true)
+            .map((l) => l.likeKey)
+            .toSet();
+        final inPlaylists = <String>{};
+        for (final pl in isar.getPlaylistsSync()) {
+          inPlaylists.addAll(pl.trackKeys);
+        }
+        for (final t in isar.getAllTracksSync()) {
+          final path = t.localPath;
+          if (path == null || path.isEmpty) continue;
+          if (likes.contains(t.trackKey) ||
+              inPlaylists.contains(t.trackKey) ||
+              pinnedKeys.contains(t.trackKey)) {
+            protected.add(path);
           }
-          for (final t in isar.getAllTracksSync()) {
-            final path = t.localPath;
-            if (path == null || path.isEmpty) continue;
-            if (likes.contains(t.trackKey) ||
-                inPlaylists.contains(t.trackKey) ||
-                pinnedKeys.contains(t.trackKey)) {
-              protected.add(path);
-            }
-          }
-        } catch (_) {}
+        }
         return protected;
       };
     });
@@ -770,6 +815,7 @@ final onAudioCacheFilesRemovedProvider =
 final allowAutoTempCleanProvider = Provider<bool>((ref) => false);
 
 class CacheManagerController extends Notifier<CacheManagerState> {
+  CacheManagerService? _boundService;
   ValueListenable<CacheManagerState>? _bound;
   VoidCallback? _listener;
 
@@ -782,21 +828,31 @@ class CacheManagerController extends Notifier<CacheManagerState> {
         ?.context
         .tryGet<CacheManagerService>(CacheManagerService.serviceName);
     _unbind();
-    if (service == null) return const CacheManagerState();
+    if (service == null || service.isDisposed) {
+      return const CacheManagerState();
+    }
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) state = service.state.value;
+      if (ref.mounted && !service.isDisposed) state = service.state.value;
     };
     _bound!.addListener(_listener!);
     return service.state.value;
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 
   CacheManagerService? _service() => ref

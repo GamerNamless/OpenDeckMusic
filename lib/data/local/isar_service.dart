@@ -268,28 +268,74 @@ class IsarService {
 
   /// Merges tracks, playlists, and likes by composite `(source, sourceId)` keys
   /// without duplicating existing rows. When [newCacheDir] is provided, rewrites
-  /// `localPath` basenames to the current device's cache directory.
+  /// `localPath` basenames to the current device's cache directory (only when
+  /// the restored file actually exists on disk) and preserves existing valid
+  /// metadata on conflict.
   Future<void> importJsonBundle({
     List<Map<String, dynamic>> tracks = const [],
     List<Map<String, dynamic>> playlists = const [],
     List<Map<String, dynamic>> likes = const [],
     String? newCacheDir,
+    bool requireExistingLocalFile = false,
   }) async {
     final sep = Platform.pathSeparator;
-    final parsedTracks = tracks.map((raw) {
-      final item = CachedTrack.fromJson(raw);
-      if (newCacheDir != null &&
-          item.localPath != null &&
-          item.localPath!.isNotEmpty) {
-        final normalized = item.localPath!.replaceAll('\\', '/');
-        final fileName = normalized.split('/').last;
-        item.localPath = '$newCacheDir$sep$fileName';
+    final parsedTracks = <CachedTrack>[];
+    for (final raw in tracks) {
+      try {
+        final item = CachedTrack.fromJson(raw);
+        if (newCacheDir != null &&
+            item.localPath != null &&
+            item.localPath!.isNotEmpty) {
+          final normalized = item.localPath!.replaceAll('\\', '/');
+          final fileName = normalized.split('/').last.trim();
+          final validName =
+              fileName.isNotEmpty &&
+              fileName != '.' &&
+              fileName != '..' &&
+              !fileName.contains('..') &&
+              !fileName.contains(':');
+          if (validName) {
+            final candidate = '$newCacheDir$sep$fileName';
+            item.localPath =
+                (!requireExistingLocalFile || File(candidate).existsSync())
+                ? candidate
+                : null;
+          } else {
+            item.localPath = null;
+          }
+        }
+        final existing = _isar.cachedTracks.getByTrackKeySync(item.trackKey);
+        if (existing != null) {
+          if ((item.localPath == null || item.localPath!.isEmpty) &&
+              existing.localPath != null &&
+              File(existing.localPath!).existsSync()) {
+            item.localPath = existing.localPath;
+          }
+          item.bpm ??= existing.bpm;
+          item.streamUrl ??= existing.streamUrl;
+          if (item.tags.isEmpty && existing.tags.isNotEmpty) {
+            item.tags = existing.tags;
+          }
+        }
+        parsedTracks.add(item);
+      } catch (_) {
+        // Skip malformed individual track entries without failing full import.
       }
-      return item;
-    }).toList();
+    }
 
-    final parsedPlaylists = playlists.map(PlaylistRecord.fromJson).toList();
-    final parsedLikes = likes.map(LikeRecord.fromJson).toList();
+    final parsedPlaylists = <PlaylistRecord>[];
+    for (final raw in playlists) {
+      try {
+        parsedPlaylists.add(PlaylistRecord.fromJson(raw));
+      } catch (_) {}
+    }
+
+    final parsedLikes = <LikeRecord>[];
+    for (final raw in likes) {
+      try {
+        parsedLikes.add(LikeRecord.fromJson(raw));
+      } catch (_) {}
+    }
 
     await _isar.writeTxn(() async {
       if (parsedTracks.isNotEmpty) {

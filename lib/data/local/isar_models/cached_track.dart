@@ -24,6 +24,7 @@ class CachedTrack {
   String? album;
   String? coverUrl;
   String? localPath;
+  String? streamUrl;
   int? durationMs;
 
   @Index()
@@ -46,6 +47,7 @@ class CachedTrack {
     'album': album,
     'coverUrl': coverUrl,
     'localPath': localPath,
+    if (streamUrl != null) 'streamUrl': streamUrl,
     'durationMs': durationMs,
     'bpm': bpm,
     'tags': tags,
@@ -68,6 +70,7 @@ class CachedTrack {
       ..album = json['album'] as String?
       ..coverUrl = json['coverUrl'] as String?
       ..localPath = json['localPath'] as String?
+      ..streamUrl = json['streamUrl'] as String?
       ..durationMs = (json['durationMs'] as num?)?.toInt()
       ..bpm = (json['bpm'] as num?)?.toDouble()
       ..tags = json['tags'] is List
@@ -85,6 +88,10 @@ class CachedTrack {
   }
 
   static CachedTrack fromEntity(Track track, {DateTime? cachedAt}) {
+    final directUrl = switch (track.playbackSource) {
+      DirectStreamSource(:final url) => url.toString(),
+      _ => null,
+    };
     return CachedTrack()
       ..trackKey = track.key
       ..sourceId = track.sourceId
@@ -94,6 +101,7 @@ class CachedTrack {
       ..album = track.album
       ..coverUrl = track.coverUrl
       ..localPath = track.localPath
+      ..streamUrl = directUrl
       ..durationMs = track.durationMs
       ..bpm = track.bpm
       ..tags = List<String>.from(track.tags)
@@ -109,6 +117,16 @@ class CachedTrack {
         validateLocalPath && !OfflineCachePolicy.isValidAudioFile(localPath)
         ? null
         : localPath;
+    PlaybackSource? resolvedSource;
+    if (effectiveLocalPath != null) {
+      resolvedSource = LocalFileSource(effectiveLocalPath);
+    } else if (streamUrl != null && streamUrl!.trim().isNotEmpty) {
+      final parsedUri = Uri.tryParse(streamUrl!.trim());
+      if (parsedUri != null &&
+          (parsedUri.scheme == 'http' || parsedUri.scheme == 'https')) {
+        resolvedSource = DirectStreamSource(parsedUri);
+      }
+    }
     return Track(
       sourceId: sourceId,
       source: source,
@@ -125,9 +143,7 @@ class CachedTrack {
       explicit: explicit,
       label: label,
       bitrateKbps: bitrateKbps,
-      playbackSource: effectiveLocalPath != null
-          ? LocalFileSource(effectiveLocalPath)
-          : null,
+      playbackSource: resolvedSource,
     );
   }
 }

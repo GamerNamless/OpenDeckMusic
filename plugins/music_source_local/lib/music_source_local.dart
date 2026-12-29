@@ -161,7 +161,11 @@ class LocalFilesMusicSource implements MusicSource {
           final lower = entity.path.toLowerCase();
           final supported = _supportedExtensions.any(lower.endsWith);
           if (!supported) continue;
-          yield _buildTrack(entity);
+          try {
+            yield _buildTrack(entity);
+          } catch (_) {
+            // Skip unreadable or malformed audio files without aborting scan.
+          }
         }
       }
     }
@@ -171,7 +175,7 @@ class LocalFilesMusicSource implements MusicSource {
     final absPath = file.absolute.path;
     final id3 = _tryReadId3v1(file);
     final fileName = file.uri.pathSegments.isNotEmpty
-        ? Uri.decodeComponent(file.uri.pathSegments.last)
+        ? file.uri.pathSegments.last
         : absPath;
     final dotIdx = fileName.lastIndexOf('.');
     final stem = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;

@@ -93,6 +93,9 @@ class BackupSchedulerService {
 
   final ValueNotifier<BackupSchedulerState> state;
   bool _disposed = false;
+  bool _inFlight = false;
+
+  bool get isDisposed => _disposed;
 
   Future<Directory> _resolveDir() async {
     if (targetDirectory != null && targetDirectory!.trim().isNotEmpty) {
@@ -114,9 +117,11 @@ class BackupSchedulerService {
   }
 
   Future<File?> createSnapshotNow({bool skipIfFresh = false}) async {
-    if (_disposed || state.value.isRunning) return null;
+    if (_disposed || _inFlight || state.value.isRunning) return null;
+    _inFlight = true;
     try {
       final dir = await _resolveDir();
+      if (_disposed) return null;
       final existing = _listSnapshots(dir);
       if (skipIfFresh && existing.isNotEmpty) {
         final newestStat = existing.first.statSync();
@@ -142,6 +147,7 @@ class BackupSchedulerService {
             'format': 'opendeck_meta_backup_v1',
             'createdAt': DateTime.now().toUtc().toIso8601String(),
           };
+      if (_disposed) return null;
 
       final stamp = DateTime.now()
           .toUtc()
@@ -179,6 +185,8 @@ class BackupSchedulerService {
       }
       logHub?.warning('Backup', 'Ошибка авто-бэкапа: $error');
       return null;
+    } finally {
+      _inFlight = false;
     }
   }
 
@@ -256,6 +264,11 @@ class BackupSchedulerPlugin implements Plugin {
             unawaited(service.createSnapshotNow(skipIfFresh: true));
           }),
         );
+        ctx.trackTimer(
+          Timer.periodic(const Duration(hours: 6), (_) {
+            unawaited(service.createSnapshotNow(skipIfFresh: true));
+          }),
+        );
       }
     });
   }
@@ -277,15 +290,10 @@ final backupSnapshotBuilderProvider =
             .toList();
         final visibility = ref.read(pluginVisibilityProvider).toJson();
         final equalizer = ref.read(equalizerControllerProvider).toJson();
-        List<Map<String, dynamic>> tracks = const [];
-        List<Map<String, dynamic>> playlists = const [];
-        List<Map<String, dynamic>> likes = const [];
-        try {
-          final isar = await ref.read(isarServiceProvider.future);
-          tracks = await isar.exportTracksJson();
-          playlists = await isar.exportPlaylistsJson();
-          likes = await isar.exportLikesJson();
-        } catch (_) {}
+        final isar = await ref.read(isarServiceProvider.future);
+        final tracks = await isar.exportTracksJson();
+        final playlists = await isar.exportPlaylistsJson();
+        final likes = await isar.exportLikesJson();
 
         return <String, Object?>{
           'format': 'opendeck_meta_backup_v1',
@@ -302,6 +310,7 @@ final backupSnapshotBuilderProvider =
     });
 
 class BackupSchedulerController extends Notifier<BackupSchedulerState> {
+  BackupSchedulerService? _boundService;
   ValueListenable<BackupSchedulerState>? _bound;
   VoidCallback? _listener;
 
@@ -314,21 +323,31 @@ class BackupSchedulerController extends Notifier<BackupSchedulerState> {
         ?.context
         .tryGet<BackupSchedulerService>(BackupSchedulerService.serviceName);
     _unbind();
-    if (service == null) return const BackupSchedulerState();
+    if (service == null || service.isDisposed) {
+      return const BackupSchedulerState();
+    }
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) state = service.state.value;
+      if (ref.mounted && !service.isDisposed) state = service.state.value;
     };
     _bound!.addListener(_listener!);
     return service.state.value;
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 
   Future<File?> createSnapshotNow() async {

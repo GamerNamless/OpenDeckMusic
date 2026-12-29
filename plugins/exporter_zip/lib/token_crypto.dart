@@ -71,11 +71,35 @@ class TokenBackupCrypto {
       throw FormatException('Неподдерживаемая версия шифрования: $version');
     }
 
-    final iterations = (envelope['iterations'] as num?)?.toInt() ?? _pbkdf2Iterations;
-    final salt = base64Decode(envelope['salt'] as String);
-    final nonce = base64Decode(envelope['nonce'] as String);
-    final ciphertext = base64Decode(envelope['ciphertext'] as String);
-    final expectedMac = base64Decode(envelope['mac'] as String);
+    final rawIterations = envelope['iterations'];
+    final iterations = rawIterations == null
+        ? _pbkdf2Iterations
+        : (rawIterations is num ? rawIterations.toInt() : -1);
+    if (iterations < 10000 || iterations > 500000) {
+      throw FormatException(
+        'Недопустимое число итераций KDF в блоке токенов: $rawIterations',
+      );
+    }
+
+    Uint8List decodeRequiredField(String key) {
+      final raw = envelope[key];
+      if (raw is! String || raw.isEmpty) {
+        throw FormatException('Отсутствует обязательное поле "$key" в блоке токенов.');
+      }
+      try {
+        return base64Decode(raw);
+      } catch (_) {
+        throw FormatException('Повреждены данные base64 в поле "$key".');
+      }
+    }
+
+    final salt = decodeRequiredField('salt');
+    final nonce = decodeRequiredField('nonce');
+    final ciphertext = decodeRequiredField('ciphertext');
+    final expectedMac = decodeRequiredField('mac');
+    if (salt.length < 8 || nonce.length < 8 || expectedMac.length != 32) {
+      throw const FormatException('Повреждённая структура криптографического блока токенов.');
+    }
 
     final keyMaterial = _pbkdf2Sha256(
       utf8.encode(passphrase),

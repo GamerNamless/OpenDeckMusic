@@ -19,10 +19,13 @@ class YouTubeMusicSource implements MusicSource {
   static const sourceKey = 'youtube';
   static const _origin = 'https://music.youtube.com';
   static const _webRemixVersion = '1.20250310.01.00';
+  static const Duration _httpTimeout = Duration(seconds: 15);
+  static const int _maxContinuationPages = 20;
 
   static final RegExp _adTitlePattern = RegExp(
-    r'(реклама|промо|\bsponsored\b|\bad\s*:|\bpromo\b|\badvertisement\b)',
+    r'(?:^|[^\p{L}\p{N}_])(реклама|промо|sponsored|promo|advertisement)(?:$|[^\p{L}\p{N}_])|\bad\s*:',
     caseSensitive: false,
+    unicode: true,
   );
 
   static const Set<String> _blockedVideoTypes = <String>{
@@ -136,9 +139,14 @@ class YouTubeMusicSource implements MusicSource {
   Stream<Track> _filterAds(
     Stream<Map<String, dynamic>> raw, {
     bool requireAlbum = true,
+    bool applyAdTitleFilter = true,
   }) async* {
     await for (final item in raw) {
-      final track = _mapAndFilterItem(item, requireAlbum: requireAlbum);
+      final track = _mapAndFilterItem(
+        item,
+        requireAlbum: requireAlbum,
+        applyAdTitleFilter: applyAdTitleFilter,
+      );
       if (track != null) {
         yield track;
       }
@@ -148,6 +156,7 @@ class YouTubeMusicSource implements MusicSource {
   Track? _mapAndFilterItem(
     Map<String, dynamic> raw, {
     bool requireAlbum = true,
+    bool applyAdTitleFilter = true,
   }) {
     final videoId = (raw['videoId'] as String?)?.trim() ?? '';
     final title = (raw['title'] as String?)?.trim() ?? '';
@@ -177,7 +186,7 @@ class YouTubeMusicSource implements MusicSource {
         }
       }
 
-      if (_adTitlePattern.hasMatch(title)) {
+      if (applyAdTitleFilter && _adTitlePattern.hasMatch(title)) {
         return null;
       }
 
@@ -333,7 +342,7 @@ class YouTubeMusicSource implements MusicSource {
       var homeJson = await _postInnerTube('/browse', <String, dynamic>{
         'browseId': 'FEmusic_home',
       });
-      while (true) {
+      for (var page = 0; page < _maxContinuationPages; page++) {
         final homeItems = _extractInnerTubeTracks(homeJson);
         for (final item in homeItems) {
           final vid = item['videoId']?.toString();
@@ -395,11 +404,12 @@ class YouTubeMusicSource implements MusicSource {
       'browseId': 'FEmusic_liked_videos',
     });
 
-    while (true) {
+    for (var page = 0; page < _maxContinuationPages; page++) {
       final items = _extractInnerTubeTracks(json);
       await for (final track in _filterAds(
         Stream.fromIterable(items),
         requireAlbum: false,
+        applyAdTitleFilter: false,
       )) {
         if (seenIds.add(track.sourceId)) {
           yield track.copyWith(isLiked: true);
@@ -430,7 +440,7 @@ class YouTubeMusicSource implements MusicSource {
           'browseId': browseId,
         });
 
-        while (true) {
+        for (var page = 0; page < _maxContinuationPages; page++) {
           for (final pl in _extractInnerTubePlaylists(json)) {
             final normKey = pl.id.replaceFirst(RegExp(r'^VL'), '');
             if (normKey.isNotEmpty &&
@@ -474,11 +484,12 @@ class YouTubeMusicSource implements MusicSource {
     final seenIds = <String>{};
     final seenTokens = <String>{};
 
-    while (true) {
+    for (var pageIdx = 0; pageIdx < _maxContinuationPages; pageIdx++) {
       final rawTracks = _extractInnerTubeTracks(json);
       final page = await _filterAds(
         Stream.fromIterable(rawTracks),
         requireAlbum: false,
+        applyAdTitleFilter: false,
       ).toList();
       for (final t in page) {
         if (seenIds.add(t.sourceId)) allTracks.add(t);
@@ -1061,10 +1072,14 @@ class YouTubeMusicSource implements MusicSource {
 
   /// Computes Google's `SAPISIDHASH` header from a YouTube Music `Cookie` string.
   static String? buildSapisidHash(String cookies, {int? timestampSeconds}) {
-    final match = RegExp(
-      r'(?:^|;\s*)(?:__Secure-3PAPISID|SAPISID|__Secure-1PAPISID)=([^;\s]+)',
-    ).firstMatch(cookies);
-    final sapisid = match?.group(1)?.trim();
+    String? extract(String name) => RegExp(
+      '(?:^|;\\s*)$name=([^;\\s]+)',
+    ).firstMatch(cookies)?.group(1)?.trim();
+
+    final sapisid =
+        extract('SAPISID') ??
+        extract('__Secure-3PAPISID') ??
+        extract('__Secure-1PAPISID');
     if (sapisid == null || sapisid.isEmpty) return null;
 
     final ts = timestampSeconds ?? (DateTime.now().millisecondsSinceEpoch ~/ 1000);
@@ -1123,11 +1138,9 @@ class YouTubeMusicSource implements MusicSource {
     };
 
     final uri = Uri.parse('$baseUrl$path?prettyPrint=false');
-    final response = await _http.post(
-      uri,
-      headers: headers,
-      body: jsonEncode(body),
-    );
+    final response = await _http
+        .post(uri, headers: headers, body: jsonEncode(body))
+        .timeout(_httpTimeout);
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw http.ClientException(
         'YouTube Music отклонил авторизацию (HTTP ${response.statusCode}). '
@@ -1141,7 +1154,13 @@ class YouTubeMusicSource implements MusicSource {
         uri,
       );
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException('YouTube Music API returned non-object JSON for $path');
+    }
+    return decoded;
   }
 }
 

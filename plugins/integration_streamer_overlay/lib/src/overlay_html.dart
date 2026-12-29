@@ -290,6 +290,7 @@ String buildStreamerOverlayHtml() {
 
   let hideTimer = null;
   let lastTriggerId = -1;
+  let failedCoverUrl = null;
   let state = null;
 
   function sourceAccent(src, fallback) {
@@ -333,13 +334,15 @@ String buildStreamerOverlayHtml() {
     sourceBadge.style.borderColor = srcColor + '66';
     sourceBadge.style.background = srcColor + '22';
 
-    if (track.coverUrl) {
+    if (track.coverUrl && track.coverUrl !== failedCoverUrl) {
       if (coverImg.src !== track.coverUrl) {
+        failedCoverUrl = null;
         coverImg.src = track.coverUrl;
       }
       coverImg.style.display = 'block';
       coverFallback.style.display = 'none';
       coverImg.onerror = () => {
+        failedCoverUrl = track.coverUrl;
         coverImg.style.display = 'none';
         coverFallback.style.display = 'flex';
       };

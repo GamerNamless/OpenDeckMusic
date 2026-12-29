@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,6 +22,7 @@ import 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
 
 import '../../features/auth/secure_token_vault.dart';
 import '../audio/equalizer_plugin.dart';
+import '../di/database_provider.dart';
 import '../logging/app_logger.dart';
 import '../lyrics/lyrics_plugin.dart';
 import '../plugins/plugin_catalog.dart';
@@ -132,6 +134,13 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
   MountProfileReport? _initialReport;
   PluginRegistry? _registry;
   final Map<String, bool> _autostartOverrides = <String, bool>{};
+  Future<void> _opChain = Future<void>.value();
+
+  Future<void> _serialized(Future<void> Function() action) {
+    final next = _opChain.then((_) => action());
+    _opChain = next.catchError((_) {});
+    return next;
+  }
 
   @override
   Future<KernelRuntimeState> build() async {
@@ -147,7 +156,7 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     });
 
     ref.onDispose(() {
-      manager.disposeAll();
+      unawaited(manager.disposeAll().catchError((_) {}));
     });
 
     // Register TokenVault before mounting music source plugins so every
@@ -194,6 +203,7 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         CacheManagerPlugin.pluginId,
         () => CacheManagerPlugin(
           logHub: logHub,
+          audioCacheDirProvider: () => ref.read(cacheDirectoryProvider.future),
           protectedPathsProvider: ref.read(protectedAudioPathsProvider),
           onAudioCacheFilesRemoved: ref.read(onAudioCacheFilesRemovedProvider),
           allowAutoTempClean: ref.read(allowAutoTempCleanProvider),
@@ -339,7 +349,7 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
       entries.add(
         ProfilePluginEntry(
           id: entry.id,
-          enabled: entry.enabled && autostart,
+          enabled: autostart,
           config: Map<String, Object?>.unmodifiable(config),
         ),
       );
@@ -385,11 +395,30 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
     await _savePluginPreferences();
   }
 
+  Future<void> _remountStreamingSourcesIfProxyChanged(
+    PluginManager manager,
+    PluginRegistry registry,
+    String changedPluginId,
+  ) async {
+    if (changedPluginId != NetworkPolicyPlugin.pluginId) return;
+    for (final sourceId in const <String>[
+      YandexMusicSourcePlugin.pluginId,
+      SpotifyMusicSourcePlugin.pluginId,
+      YouTubeMusicSourcePlugin.pluginId,
+    ]) {
+      if (manager.isMounted(sourceId)) {
+        final srcConfig = _effectiveConfigFor(sourceId);
+        await manager.unmount(sourceId);
+        await manager.mount(registry.create(sourceId), config: srcConfig);
+      }
+    }
+  }
+
   /// Mounts or unmounts any registered plugin dynamically from Settings.
   Future<void> setPluginEnabled(
     String pluginId, {
     required bool enabled,
-  }) async {
+  }) => _serialized(() async {
     final manager = _manager;
     final profile = _profile;
     final registry = _registry;
@@ -409,7 +438,8 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
           await manager.unmount(pluginId);
         }
       }
-      state = AsyncData(_snapshot());
+      await _remountStreamingSourcesIfProxyChanged(manager, registry, pluginId);
+      if (ref.mounted) state = AsyncData(_snapshot());
     } catch (error, stack) {
       logHub.error(
         'Kernel',
@@ -417,12 +447,12 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         error: error,
         stackTrace: stack,
       );
-      state = AsyncData(_snapshot());
+      if (ref.mounted) state = AsyncData(_snapshot());
     }
-  }
+  });
 
   /// Hot-reloads a mounted plugin (unmount -> LIFO cleanup -> mount).
-  Future<void> reloadPlugin(String pluginId) async {
+  Future<void> reloadPlugin(String pluginId) => _serialized(() async {
     final manager = _manager;
     final registry = _registry;
     if (manager == null || registry == null || !registry.has(pluginId)) return;
@@ -433,7 +463,8 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         await manager.unmount(pluginId);
       }
       await manager.mount(registry.create(pluginId), config: config);
-      state = AsyncData(_snapshot());
+      await _remountStreamingSourcesIfProxyChanged(manager, registry, pluginId);
+      if (ref.mounted) state = AsyncData(_snapshot());
     } catch (error, stack) {
       logHub.error(
         'Kernel',
@@ -441,14 +472,15 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         error: error,
         stackTrace: stack,
       );
+      if (ref.mounted) state = AsyncData(_snapshot());
     }
-  }
+  });
 
   /// Updates runtime config for a plugin and hot-remounts it if currently active.
   Future<void> updatePluginConfig(
     String pluginId,
     Map<String, Object?> patch,
-  ) async {
+  ) => _serialized(() async {
     final manager = _manager;
     final registry = _registry;
     if (manager == null || registry == null || !registry.has(pluginId)) return;
@@ -466,24 +498,12 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         await manager.unmount(pluginId);
         await manager.mount(registry.create(pluginId), config: merged);
       }
-      if (pluginId == NetworkPolicyPlugin.pluginId) {
-        for (final sourceId in const <String>[
-          YandexMusicSourcePlugin.pluginId,
-          SpotifyMusicSourcePlugin.pluginId,
-          YouTubeMusicSourcePlugin.pluginId,
-        ]) {
-          if (manager.isMounted(sourceId)) {
-            final srcConfig = _effectiveConfigFor(sourceId);
-            await manager.unmount(sourceId);
-            await manager.mount(registry.create(sourceId), config: srcConfig);
-          }
-        }
-      }
+      await _remountStreamingSourcesIfProxyChanged(manager, registry, pluginId);
       logHub.info(
         'Kernel',
         'Обновлён конфиг $pluginId: ${patch.keys.join(', ')}',
       );
-      state = AsyncData(_snapshot());
+      if (ref.mounted) state = AsyncData(_snapshot());
     } catch (error, stack) {
       logHub.error(
         'Kernel',
@@ -491,8 +511,9 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
         error: error,
         stackTrace: stack,
       );
+      if (ref.mounted) state = AsyncData(_snapshot());
     }
-  }
+  });
 
   final Map<String, Map<String, Object?>> _configOverrides =
       <String, Map<String, Object?>>{};

@@ -104,7 +104,7 @@ class EqualizerState {
     final filters = <String>[];
     if (enabled) {
       if (preampDb.abs() >= 0.1) {
-        filters.add('volume=${preampDb.toStringAsFixed(1)}dB');
+        filters.add('volume=volume=${preampDb.toStringAsFixed(1)}dB');
       }
       for (var i = 0; i < EqPreset.bandFrequencies.length; i++) {
         final gain = i < bandGainsDb.length ? bandGainsDb[i] : 0.0;
@@ -119,7 +119,8 @@ class EqualizerState {
     if (normalizeLoudness) {
       filters.add('dynaudnorm=f=150:g=15:p=0.92');
     }
-    return filters.join(',');
+    if (filters.isEmpty) return '';
+    return 'lavfi=[${filters.join(',')}]';
   }
 
   EqualizerState copyWith({
@@ -186,6 +187,9 @@ class EqualizerService {
   final PlayerService? Function()? playerResolver;
   final ValueNotifier<EqualizerState> state;
   bool _disposed = false;
+  Future<void> _persistChain = Future<void>.value();
+
+  bool get isDisposed => _disposed;
 
   Future<File?> _resolveFile() async {
     if (storageFileProvider != null) return storageFileProvider!();
@@ -211,17 +215,31 @@ class EqualizerService {
 
   Future<void> update(EqualizerState next) async {
     if (_disposed) return;
+    final prev = state.value;
     state.value = next;
-    await applyToPlayer();
-    final file = await _resolveFile();
-    if (file != null) {
-      try {
-        await file.writeAsString(jsonEncode(next.toJson()), flush: true);
-      } catch (_) {}
+    final audioChanged =
+        prev.enabled != next.enabled ||
+        prev.preampDb != next.preampDb ||
+        prev.normalizeLoudness != next.normalizeLoudness ||
+        !listEquals(prev.bandGainsDb, next.bandGainsDb);
+    if (audioChanged) {
+      await applyToPlayer();
     }
+    final encoded = jsonEncode(next.toJson());
+    _persistChain = _persistChain.then((_) async {
+      if (_disposed) return;
+      final file = await _resolveFile();
+      if (file == null) return;
+      try {
+        await file.parent.create(recursive: true);
+        await file.writeAsString(encoded, flush: true);
+      } catch (_) {}
+    });
+    await _persistChain;
   }
 
   Future<void> applyToPlayer() async {
+    if (_disposed) return;
     final player = playerResolver?.call();
     if (player == null) return;
     final s = state.value;
@@ -241,6 +259,12 @@ class EqualizerService {
     if (player != null) {
       try {
         await player.setAudioFilterChain('');
+        await player.setEqualizer(
+          enabled: false,
+          gainsDb: const <double>[],
+          preampDb: 0.0,
+          normalizeLoudness: false,
+        );
       } catch (_) {}
     }
     state.dispose();
@@ -280,6 +304,7 @@ class EqualizerPlugin implements Plugin {
 }
 
 class EqualizerController extends Notifier<EqualizerState> {
+  EqualizerService? _boundService;
   ValueListenable<EqualizerState>? _bound;
   VoidCallback? _listener;
 
@@ -292,21 +317,29 @@ class EqualizerController extends Notifier<EqualizerState> {
         ?.context
         .tryGet<EqualizerService>(EqualizerService.serviceName);
     _unbind();
-    if (service == null) return const EqualizerState();
+    if (service == null || service.isDisposed) return const EqualizerState();
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) state = service.state.value;
+      if (ref.mounted && !service.isDisposed) state = service.state.value;
     };
     _bound!.addListener(_listener!);
     return service.state.value;
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 
   EqualizerService? _service() => ref

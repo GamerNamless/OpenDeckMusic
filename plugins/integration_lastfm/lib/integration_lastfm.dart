@@ -40,6 +40,7 @@ class LastFmScrobblerService {
   final List<ScrobbleEntry> _history = <ScrobbleEntry>[];
   String? _lastScrobbledTrackKey;
   int _lastPositionMs = 0;
+  int _restartConfirmStreak = 0;
 
   List<ScrobbleEntry> get history => List<ScrobbleEntry>.unmodifiable(_history);
 
@@ -53,14 +54,26 @@ class LastFmScrobblerService {
     if (track == null || !snapshot.isPlaying) return;
 
     final positionMs = snapshot.position.inMilliseconds;
-    // Allow re-scrobbling if user restarted the same track from the beginning.
+    // Allow re-scrobbling if user genuinely restarted the same track from the
+    // beginning (require 2 consecutive low-position ticks to ignore transient
+    // 0 ms rebuffer glitches).
     if (_lastScrobbledTrackKey == track.key) {
       if (_lastPositionMs >= 30000 && positionMs < 5000) {
-        _lastScrobbledTrackKey = null;
+        _restartConfirmStreak++;
+        if (_restartConfirmStreak >= 2) {
+          _lastScrobbledTrackKey = null;
+          _restartConfirmStreak = 0;
+          _lastPositionMs = positionMs;
+        } else {
+          return;
+        }
       } else {
+        _restartConfirmStreak = 0;
         _lastPositionMs = positionMs;
         return;
       }
+    } else {
+      _restartConfirmStreak = 0;
     }
     _lastPositionMs = positionMs;
 
@@ -118,7 +131,25 @@ class LastFmScrobblerService {
           body: <String, String>{...params, 'api_sig': apiSig, 'format': 'json'},
         )
         .timeout(const Duration(seconds: 10));
-    return response.statusCode >= 200 && response.statusCode < 300;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return false;
+    }
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(response.bodyBytes, allowMalformed: true),
+      );
+      if (decoded is Map) {
+        if (decoded.containsKey('error')) return false;
+        final scrobbles = decoded['scrobbles'];
+        if (scrobbles is Map) {
+          final attr = scrobbles['@attr'];
+          if (attr is Map && attr['accepted'] == 0) return false;
+        }
+      }
+    } catch (_) {
+      return false;
+    }
+    return true;
   }
 }
 

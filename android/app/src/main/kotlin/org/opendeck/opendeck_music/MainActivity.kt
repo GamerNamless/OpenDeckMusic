@@ -16,6 +16,9 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : AudioServiceActivity() {
+    private var cookiesChannel: MethodChannel? = null
+    private var updaterChannel: MethodChannel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestStartupPermissionsOnce()
@@ -23,29 +26,40 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        CookieManager.getInstance().setAcceptCookie(true)
-        MethodChannel(
+        try {
+            CookieManager.getInstance().setAcceptCookie(true)
+        } catch (_: Throwable) {
+            // WebView package may be disabled or updating on some Android ROMs.
+        }
+        cookiesChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "opendeck/webview_cookies",
-        ).setMethodCallHandler { call, result ->
-            if (call.method != "getCookies") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val url = call.argument<String>("url")
-            if (url.isNullOrBlank()) {
-                result.error("INVALID_ARGUMENT", "url is required", null)
-            } else {
-                // Includes HttpOnly auth cookies (SAPISID etc.) that
-                // document.cookie inside WebView intentionally cannot read.
-                result.success(CookieManager.getInstance().getCookie(url) ?: "")
+        ).apply {
+            setMethodCallHandler { call, result ->
+                if (call.method != "getCookies") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val url = call.argument<String>("url")
+                if (url.isNullOrBlank()) {
+                    result.error("INVALID_ARGUMENT", "url is required", null)
+                } else {
+                    // Includes HttpOnly auth cookies (SAPISID etc.) that
+                    // document.cookie inside WebView intentionally cannot read.
+                    try {
+                        result.success(CookieManager.getInstance().getCookie(url) ?: "")
+                    } catch (e: Throwable) {
+                        result.error("WEBVIEW_UNAVAILABLE", e.message, null)
+                    }
+                }
             }
         }
 
-        MethodChannel(
+        updaterChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "opendeck/app_updater",
-        ).setMethodCallHandler { call, result ->
+        ).apply {
+            setMethodCallHandler { call, result ->
             when (call.method) {
                 "canRequestPackageInstalls" -> {
                     val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -96,7 +110,7 @@ class MainActivity : AudioServiceActivity() {
                     }
                     try {
                         val contentUri = FileProvider.getUriForFile(
-                            this,
+                            this@MainActivity,
                             "$packageName.fileprovider",
                             apkFile,
                         )
@@ -117,13 +131,21 @@ class MainActivity : AudioServiceActivity() {
 
                 else -> result.notImplemented()
             }
+            }
         }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        cookiesChannel?.setMethodCallHandler(null)
+        cookiesChannel = null
+        updaterChannel?.setMethodCallHandler(null)
+        updaterChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     private fun requestStartupPermissionsOnce() {
         val prefs = getSharedPreferences("opendeck_startup_permissions", Context.MODE_PRIVATE)
         val missing = mutableListOf<String>()
-        val editor = prefs.edit()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -131,7 +153,6 @@ class MainActivity : AudioServiceActivity() {
             !prefs.getBoolean("asked_notifications", false)
         ) {
             missing.add(Manifest.permission.POST_NOTIFICATIONS)
-            editor.putBoolean("asked_notifications", true)
         }
 
         val audioPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -143,12 +164,32 @@ class MainActivity : AudioServiceActivity() {
             !prefs.getBoolean("asked_audio", false)
         ) {
             missing.add(audioPermission)
-            editor.putBoolean("asked_audio", true)
         }
 
-        editor.apply()
         if (missing.isNotEmpty()) {
             requestPermissions(missing.toTypedArray(), 1001)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001 && grantResults.isNotEmpty()) {
+            val prefs = getSharedPreferences("opendeck_startup_permissions", Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            for (perm in permissions) {
+                if (perm == Manifest.permission.POST_NOTIFICATIONS) {
+                    editor.putBoolean("asked_notifications", true)
+                } else if (perm == Manifest.permission.READ_MEDIA_AUDIO ||
+                    perm == Manifest.permission.READ_EXTERNAL_STORAGE
+                ) {
+                    editor.putBoolean("asked_audio", true)
+                }
+            }
+            editor.apply()
         }
     }
 }

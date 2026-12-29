@@ -504,69 +504,75 @@ class _PluginDetailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final statusColor = plugin.isMounted
+    final baseStatusColor = plugin.isMounted
         ? tokens.accentSecondary
         : tokens.textSecondary;
+    final statusColor = isHidden
+        ? baseStatusColor.withValues(alpha: 0.65)
+        : baseStatusColor;
 
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 200),
-      opacity: isHidden ? 0.6 : 1.0,
-      child: HoverLiftCard(
-        key: Key('plugin-card-${plugin.id}'),
-        borderRadius: 12,
-        hoverScale: 1.004,
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(descriptor.icon, color: statusColor, size: 19),
+    return HoverLiftCard(
+      key: Key('plugin-card-${plugin.id}'),
+      borderRadius: 12,
+      hoverScale: 1.004,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        descriptor.title,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        plugin.version != null
-                            ? '${plugin.id} • v${plugin.version}'
-                            : plugin.id,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(fontFamily: 'Consolas', fontSize: 10.5),
-                      ),
-                    ],
-                  ),
-                ),
-                Switch(
-                  key: Key('plugins-page-switch-${plugin.id}'),
-                  value: plugin.isMounted,
-                  onChanged: onToggleEnabled,
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              descriptor.description,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: tokens.textPrimary.withValues(alpha: 0.85),
-                height: 1.35,
+                child: Icon(descriptor.icon, color: statusColor, size: 19),
               ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      descriptor.title,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: isHidden
+                            ? tokens.textPrimary.withValues(alpha: 0.68)
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      plugin.version != null
+                          ? '${plugin.id} • v${plugin.version}'
+                          : plugin.id,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(fontFamily: 'Consolas', fontSize: 10.5),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(
+                key: Key('plugins-page-switch-${plugin.id}'),
+                value: plugin.isMounted,
+                onChanged: onToggleEnabled,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            descriptor.description,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: tokens.textPrimary.withValues(
+                alpha: isHidden ? 0.58 : 0.85,
+              ),
+              height: 1.35,
             ),
+          ),
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
@@ -696,10 +702,9 @@ class _PluginDetailCard extends StatelessWidget {
                     onPressed: onReload,
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                   ),
-              ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }

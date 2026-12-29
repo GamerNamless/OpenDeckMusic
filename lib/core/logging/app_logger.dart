@@ -55,14 +55,21 @@ class AppLogHub {
 
   static final List<RegExp> _secretPatterns = <RegExp>[
     RegExp(
-      r'(access_token|refresh_token|client_secret|code_verifier|api_sig|passphrase|password|cookie|token|sk)\s*([=:])\s*([^\s&,;"\x27]+)',
+      r'(["\x27]?(?:access_token|refresh_token|client_secret|code_verifier|api_sig|apiSecret|sessionKey|passphrase|password|cookie|token|sk|sp_dc)["\x27]?\s*[:=]\s*["\x27]?)([^\s&,;"\x27}]+)',
       caseSensitive: false,
     ),
     RegExp(
-      r'(Authorization\s*:\s*(?:Bearer|OAuth|Basic)\s+)([^\s,;]+)',
+      r'(Authorization\s*:\s*(?:Bearer|OAuth|Basic|SAPISIDHASH|SAPISID1PHASH|SAPISID3PHASH)\s+)([^\s,;]+)',
       caseSensitive: false,
     ),
-    RegExp(r'(SAPISID|HSID|SSID|APISID)=([^;\s]+)', caseSensitive: false),
+    RegExp(
+      r'(__Secure-3PAPISID|__Secure-1PAPISID|SAPISID|HSID|SSID|APISID|sp_dc)=([^;\s]+)',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+:[^/\s@]+@)',
+      caseSensitive: false,
+    ),
   ];
 
   final int maxEntries;
@@ -82,7 +89,7 @@ class AppLogHub {
     var sanitized = raw;
     sanitized = sanitized.replaceAllMapped(
       _secretPatterns[0],
-      (m) => '${m.group(1)}${m.group(2)}[REDACTED]',
+      (m) => '${m.group(1)}[REDACTED]',
     );
     sanitized = sanitized.replaceAllMapped(
       _secretPatterns[1],
@@ -91,6 +98,10 @@ class AppLogHub {
     sanitized = sanitized.replaceAllMapped(
       _secretPatterns[2],
       (m) => '${m.group(1)}=[REDACTED]',
+    );
+    sanitized = sanitized.replaceAllMapped(
+      _secretPatterns[3],
+      (m) => '${m.group(1)}[REDACTED]@',
     );
     return sanitized;
   }

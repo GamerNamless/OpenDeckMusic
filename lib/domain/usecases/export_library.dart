@@ -53,13 +53,34 @@ class ExportLibraryUseCase {
     final likes = await _isar.exportLikesJson();
 
     final cacheFiles = <String, File>{};
-    for (final track in tracks) {
+    final exportedTracks = <Map<String, dynamic>>[];
+    for (final rawTrack in tracks) {
+      final track = Map<String, dynamic>.from(rawTrack);
       final path = track['localPath'] as String?;
-      if (path == null || path.isEmpty) continue;
-      final file = File(path);
-      if (!file.existsSync()) continue;
-      final basename = path.replaceAll('\\', '/').split('/').last;
-      cacheFiles[basename] = file;
+      if (path != null && path.isNotEmpty) {
+        final file = File(path);
+        if (file.existsSync()) {
+          final rawBase = path.replaceAll('\\', '/').split('/').last.trim();
+          var archiveName = rawBase;
+          if (cacheFiles.containsKey(archiveName) &&
+              cacheFiles[archiveName]!.absolute.path != file.absolute.path) {
+            final dot = rawBase.lastIndexOf('.');
+            final ext = dot > 0 ? rawBase.substring(dot) : '.m4a';
+            final key = (track['trackKey']?.toString() ?? 'track').replaceAll(
+              RegExp(r'[^a-zA-Z0-9_-]'),
+              '_',
+            );
+            archiveName = '$key$ext';
+            var suffix = 1;
+            while (cacheFiles.containsKey(archiveName)) {
+              archiveName = '${key}_${suffix++}$ext';
+            }
+            track['localPath'] = archiveName;
+          }
+          cacheFiles[archiveName] = file;
+        }
+      }
+      exportedTracks.add(track);
     }
 
     final catalog = MusicSourceCatalog(_context);
@@ -95,7 +116,7 @@ class ExportLibraryUseCase {
       fileName: fileName,
       payload: LibraryBackupPayload(
         services: serviceIds,
-        tracks: tracks,
+        tracks: exportedTracks,
         playlists: playlists,
         likes: likes,
         cacheFiles: cacheFiles,

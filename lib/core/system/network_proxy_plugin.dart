@@ -46,14 +46,64 @@ class NetworkPolicyService {
   final ValueNotifier<NetworkPolicyState> state;
   bool _disposed = false;
 
-  /// Creates an [HttpClient] configured with the user's proxy if set.
+  bool get isDisposed => _disposed;
+
+  /// Parses & normalizes a user-supplied HTTP/HTTPS proxy string such as
+  /// `http://127.0.0.1:8080/`, `HTTP://user:pass@proxy.local:3128`, or
+  /// `127.0.0.1:8080`. Returns `null` when empty or malformed.
+  static ({String host, int port, String? username, String? password})?
+  parseProxyEndpoint(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final withScheme = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(trimmed)
+        ? trimmed
+        : 'http://$trimmed';
+    final uri = Uri.tryParse(withScheme);
+    if (uri == null || uri.host.trim().isEmpty) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    final port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 8080);
+    if (port <= 0 || port > 65535) return null;
+
+    String? username;
+    String? password;
+    if (uri.userInfo.isNotEmpty) {
+      final colon = uri.userInfo.indexOf(':');
+      if (colon >= 0) {
+        username = Uri.decodeComponent(uri.userInfo.substring(0, colon));
+        password = Uri.decodeComponent(uri.userInfo.substring(colon + 1));
+      } else {
+        username = Uri.decodeComponent(uri.userInfo);
+        password = '';
+      }
+    }
+    return (
+      host: uri.host.trim(),
+      port: port,
+      username: username,
+      password: password,
+    );
+  }
+
+  /// Creates an [HttpClient] configured with the user's proxy if valid.
   HttpClient createHttpClient() {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 8);
-    final raw = proxyUrl.trim();
-    if (raw.isNotEmpty) {
-      final cleaned = raw.replaceFirst(RegExp(r'^https?://'), '');
-      client.findProxy = (_) => 'PROXY $cleaned; DIRECT';
+    final parsed = parseProxyEndpoint(proxyUrl);
+    if (parsed != null) {
+      final hostForDirective = parsed.host.contains(':')
+          ? '[${parsed.host}]'
+          : parsed.host;
+      if (parsed.username != null) {
+        client.addProxyCredentials(
+          parsed.host,
+          parsed.port,
+          '',
+          HttpClientBasicCredentials(parsed.username!, parsed.password ?? ''),
+        );
+      }
+      client.findProxy = (_) =>
+          'PROXY $hostForDirective:${parsed.port}; DIRECT';
     }
     return client;
   }
@@ -133,6 +183,7 @@ class NetworkPolicyPlugin implements Plugin {
 }
 
 class NetworkPolicyController extends Notifier<NetworkPolicyState> {
+  NetworkPolicyService? _boundService;
   ValueListenable<NetworkPolicyState>? _bound;
   VoidCallback? _listener;
 
@@ -145,21 +196,31 @@ class NetworkPolicyController extends Notifier<NetworkPolicyState> {
         ?.context
         .tryGet<NetworkPolicyService>(NetworkPolicyService.serviceName);
     _unbind();
-    if (service == null) return const NetworkPolicyState();
+    if (service == null || service.isDisposed) {
+      return const NetworkPolicyState();
+    }
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) state = service.state.value;
+      if (ref.mounted && !service.isDisposed) state = service.state.value;
     };
     _bound!.addListener(_listener!);
     return service.state.value;
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 }
 

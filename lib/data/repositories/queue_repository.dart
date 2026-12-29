@@ -31,14 +31,22 @@ class QueueRepository {
 
     if (recommendationSources.isEmpty) return;
 
-    final entries = <({MusicSource source, StreamIterator<Track> iterator})>[
-      for (final source in recommendationSources)
-        (
+    final entries =
+        <({MusicSource source, StreamIterator<Track> iterator, int dupStreak})>[];
+    for (final source in recommendationSources) {
+      try {
+        entries.add((
           source: source,
           iterator: StreamIterator<Track>(source.getRecommendations()),
-        ),
-    ];
+          dupStreak: 0,
+        ));
+      } catch (error, stack) {
+        onSourceError?.call(source.id, error, stack);
+      }
+    }
 
+    const perSourceTimeout = Duration(seconds: 15);
+    const maxConsecutiveDuplicates = 25;
     final seenKeys = <String>{};
     var emitted = 0;
     var cursor = 0;
@@ -54,7 +62,7 @@ class QueueRepository {
 
         bool hasNext;
         try {
-          hasNext = await current.iterator.moveNext();
+          hasNext = await current.iterator.moveNext().timeout(perSourceTimeout);
         } catch (error, stack) {
           // Isolate broken/timed-out source stream without stopping the mix,
           // while surfacing the error to caller/logger for diagnostics.
@@ -72,9 +80,26 @@ class QueueRepository {
 
         final track = current.iterator.current;
         if (seenKeys.add(track.key)) {
+          entries[cursor] = (
+            source: current.source,
+            iterator: current.iterator,
+            dupStreak: 0,
+          );
           yield track;
           emitted++;
           cursor = (cursor + 1) % entries.length;
+        } else {
+          final nextStreak = current.dupStreak + 1;
+          if (nextStreak >= maxConsecutiveDuplicates) {
+            await _safeCancel(current.iterator);
+            entries.removeAt(cursor);
+          } else {
+            entries[cursor] = (
+              source: current.source,
+              iterator: current.iterator,
+              dupStreak: nextStreak,
+            );
+          }
         }
       }
     } finally {

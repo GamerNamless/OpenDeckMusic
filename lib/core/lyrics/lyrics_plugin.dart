@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -73,7 +74,7 @@ class LyricsResult {
   /// Finds the index of the active synced lyric line for [position].
   int activeIndexAt(Duration position) {
     if (!isSynced || lines.isEmpty) return -1;
-    var active = 0;
+    var active = -1;
     for (var i = 0; i < lines.length; i++) {
       if (lines[i].timestamp <= position) {
         active = i;
@@ -178,7 +179,11 @@ class LyricsService {
     final localPath = track.localPath;
     if (localPath != null && localPath.isNotEmpty) {
       final dot = localPath.lastIndexOf('.');
-      if (dot > 0) {
+      final lastSep = math.max(
+        localPath.lastIndexOf('/'),
+        localPath.lastIndexOf('\\'),
+      );
+      if (dot > lastSep + 1) {
         final lrcFile = File('${localPath.substring(0, dot)}.lrc');
         if (lrcFile.existsSync()) {
           try {
@@ -205,12 +210,17 @@ class LyricsService {
       return cachedDisk;
     }
 
-    // 3. Public LRCLIB API (synced first, then plain fallback).
+    // 3. Public LRCLIB API (exact `/api/get`, then `/api/search` fallback).
     final policy = networkPolicyResolver?.call();
     final ownsClient = httpClient == null;
     final client =
         httpClient ?? policy?.createPackageHttpClient() ?? http.Client();
+    var definitiveNotFound = false;
     try {
+      const headers = <String, String>{
+        'User-Agent':
+            'OpenDeckMusic/2.0.1 (https://github.com/GamerNamless/OpenDeckMusic)',
+      };
       final query = <String, String>{
         'artist_name': track.artist,
         'track_name': track.title,
@@ -221,48 +231,54 @@ class LyricsService {
       };
       final uri = Uri.https('lrclib.net', '/api/get', query);
       final resp = await client
-          .get(
-            uri,
-            headers: const <String, String>{
-              'User-Agent': 'OpenDeckMusic/1.9.0 (https://github.com/GamerNamless/OpenDeckMusic)',
-            },
-          )
+          .get(uri, headers: headers)
           .timeout(const Duration(seconds: 7));
 
       if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        if (data is Map) {
-          final synced = data['syncedLyrics'] as String?;
-          if (synced != null && synced.trim().isNotEmpty) {
-            final parsed = parseLrc(synced);
-            if (parsed.isNotEmpty) {
-              final res = LyricsResult(
-                lines: parsed,
-                sourceLabel: 'LRCLIB (синхр.)',
-                isSynced: true,
-              );
-              _cache[track.key] = res;
-              unawaited(_saveToDisk(track.key, res));
-              return res;
+        final data = jsonDecode(
+          utf8.decode(resp.bodyBytes, allowMalformed: true),
+        );
+        final parsed = _extractLyricsFromLrcLibMap(data);
+        if (parsed != null) {
+          _cache[track.key] = parsed;
+          unawaited(_saveToDisk(track.key, parsed));
+          return parsed;
+        }
+        definitiveNotFound = true;
+      } else if (resp.statusCode == 404) {
+        // Fallback to `/api/search` when exact album/duration did not match.
+        final searchUri = Uri.https('lrclib.net', '/api/search', <String, String>{
+          'artist_name': track.artist,
+          'track_name': track.title,
+        });
+        final searchResp = await client
+            .get(searchUri, headers: headers)
+            .timeout(const Duration(seconds: 7));
+        if (searchResp.statusCode == 200) {
+          final decoded = jsonDecode(
+            utf8.decode(searchResp.bodyBytes, allowMalformed: true),
+          );
+          if (decoded is List) {
+            LyricsResult? plainFallback;
+            for (final item in decoded) {
+              final res = _extractLyricsFromLrcLibMap(item);
+              if (res == null) continue;
+              if (res.isSynced) {
+                _cache[track.key] = res;
+                unawaited(_saveToDisk(track.key, res));
+                return res;
+              }
+              plainFallback ??= res;
+            }
+            if (plainFallback != null) {
+              _cache[track.key] = plainFallback;
+              unawaited(_saveToDisk(track.key, plainFallback));
+              return plainFallback;
             }
           }
-          final plain = data['plainLyrics'] as String?;
-          if (plain != null && plain.trim().isNotEmpty) {
-            final plainLines = const LineSplitter()
-                .convert(plain)
-                .map((l) => l.trim())
-                .where((l) => l.isNotEmpty)
-                .map((l) => LyricLine(timestamp: Duration.zero, text: l))
-                .toList();
-            final res = LyricsResult(
-              lines: plainLines,
-              sourceLabel: 'LRCLIB (текст)',
-              isSynced: false,
-            );
-            _cache[track.key] = res;
-            unawaited(_saveToDisk(track.key, res));
-            return res;
-          }
+          definitiveNotFound = true;
+        } else if (searchResp.statusCode == 404) {
+          definitiveNotFound = true;
         }
       }
     } catch (_) {
@@ -272,7 +288,42 @@ class LyricsService {
       if (ownsClient) client.close();
     }
 
-    _cache[track.key] = null;
+    // Only negative-cache definitive 404 / empty-200 responses, never 429/5xx.
+    if (definitiveNotFound) {
+      _cache[track.key] = null;
+    }
+    return null;
+  }
+
+  static LyricsResult? _extractLyricsFromLrcLibMap(Object? data) {
+    if (data is! Map) return null;
+    final synced = data['syncedLyrics'] as String?;
+    if (synced != null && synced.trim().isNotEmpty) {
+      final parsed = parseLrc(synced);
+      if (parsed.isNotEmpty) {
+        return LyricsResult(
+          lines: parsed,
+          sourceLabel: 'LRCLIB (синхр.)',
+          isSynced: true,
+        );
+      }
+    }
+    final plain = data['plainLyrics'] as String?;
+    if (plain != null && plain.trim().isNotEmpty) {
+      final plainLines = const LineSplitter()
+          .convert(plain)
+          .map((l) => l.trim())
+          .where((l) => l.isNotEmpty)
+          .map((l) => LyricLine(timestamp: Duration.zero, text: l))
+          .toList();
+      if (plainLines.isNotEmpty) {
+        return LyricsResult(
+          lines: plainLines,
+          sourceLabel: 'LRCLIB (текст)',
+          isSynced: false,
+        );
+      }
+    }
     return null;
   }
 }
@@ -311,11 +362,11 @@ final lyricsHttpClientProvider = Provider<http.Client?>((ref) => null);
 
 final trackLyricsProvider = FutureProvider.autoDispose.family<LyricsResult?, Track>(
   (ref, track) async {
-    final service = ref
-        .read(kernelProvider)
-        .value
-        ?.context
-        .tryGet<LyricsService>(LyricsService.serviceName);
+    final service = ref.watch(
+      kernelProvider.select(
+        (k) => k.value?.context.tryGet<LyricsService>(LyricsService.serviceName),
+      ),
+    );
     if (service == null) return null;
     return service.loadLyrics(track);
   },

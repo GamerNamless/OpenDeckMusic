@@ -21,7 +21,11 @@ Future<void> openPluginConfigDialog(
 ) async {
   if (plugin.id == 'dsp:visualizer') {
     final currentBands = (plugin.config['bandCount'] as int?) ?? 32;
-    var selectedBands = currentBands;
+    var selectedBands = currentBands <= 20
+        ? 16
+        : currentBands >= 40
+        ? 48
+        : 32;
     final saved = await showDialog<int?>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
@@ -58,7 +62,7 @@ Future<void> openPluginConfigDialog(
         ),
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .updatePluginConfig(plugin.id, {'bandCount': saved});
@@ -81,7 +85,7 @@ Future<void> openPluginConfigDialog(
         maxLines: 4,
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       final dirs = saved
           .split('\n')
           .map((e) => e.trim())
@@ -103,7 +107,7 @@ Future<void> openPluginConfigDialog(
         initialValue: (plugin.config['clientId'] as String?) ?? '',
       ),
     );
-    if (saved != null && saved.trim().isNotEmpty) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .updatePluginConfig(plugin.id, {'clientId': saved.trim()});
@@ -142,7 +146,7 @@ Future<void> openPluginConfigDialog(
         ),
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .setSourceAdFilter(plugin.id, filterAds: saved);
@@ -158,7 +162,7 @@ Future<void> openPluginConfigDialog(
   if (plugin.id == SystemUpdatePlugin.pluginId) {
     var autoCheck = (plugin.config['autoCheckOnStart'] as bool?) ?? true;
     var intervalHours =
-        ((plugin.config['checkIntervalHours'] as int?) ?? 12).clamp(1, 168);
+        ((plugin.config['checkIntervalHours'] as int?) ?? 12).clamp(1, 72);
     final saved = await showDialog<({bool autoCheck, int intervalHours})?>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
@@ -213,7 +217,7 @@ Future<void> openPluginConfigDialog(
         ),
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
         'autoCheckOnStart': saved.autoCheck,
         'checkIntervalHours': saved.intervalHours,
@@ -256,7 +260,7 @@ Future<void> openPluginConfigDialog(
         ),
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
         'autoCleanTempOnStart': saved,
       });
@@ -274,7 +278,7 @@ Future<void> openPluginConfigDialog(
         initialValue: (plugin.config['targetDirectory'] as String?) ?? '',
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
         'targetDirectory': saved.trim(),
       });
@@ -292,7 +296,7 @@ Future<void> openPluginConfigDialog(
         initialValue: (plugin.config['proxyUrl'] as String?) ?? '',
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
         'proxyUrl': saved.trim(),
       });
@@ -335,7 +339,7 @@ Future<void> openPluginConfigDialog(
         ),
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .updatePluginConfig(plugin.id, {'enabled': saved});
@@ -353,7 +357,7 @@ Future<void> openPluginConfigDialog(
         initialValue: (plugin.config['applicationId'] as String?) ?? '',
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .updatePluginConfig(plugin.id, {'applicationId': saved.trim()});
@@ -370,7 +374,7 @@ Future<void> openPluginConfigDialog(
         sessionKey: (plugin.config['sessionKey'] as String?) ?? '',
       ),
     );
-    if (saved != null) {
+    if (saved != null && context.mounted) {
       await ref
           .read(kernelProvider.notifier)
           .updatePluginConfig(plugin.id, saved);

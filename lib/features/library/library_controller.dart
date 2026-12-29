@@ -127,7 +127,11 @@ final libraryAllTracksProvider = FutureProvider<List<Track>>((ref) async {
   final isar = await ref.watch(isarServiceProvider.future);
   ref.watch(_isarTracksChangeSignalProvider);
 
-  final waveFeed = ref.watch(waveFeedControllerProvider);
+  final waveFeed = ref.watch(
+    waveFeedControllerProvider.select(
+      (f) => (likedTracks: f.likedTracks, waveTracks: f.waveTracks),
+    ),
+  );
   final likes = isar.getLikesSync(onlyLiked: true);
   final likedKeys = likes.map((e) => e.likeKey).toSet();
 
@@ -273,8 +277,11 @@ Future<void> saveCustomTagsForTrack(
       .where((t) => t.isNotEmpty)
       .toSet()
       .toList();
-  final updated = track.copyWith(tags: cleaned);
-  isar.upsertTrackSync(CachedTrack.fromEntity(updated));
+  final existing = await isar.getTrack(track.source, track.sourceId);
+  final record = existing ?? CachedTrack.fromEntity(track);
+  record.tags = cleaned;
+  record.cachedAt = DateTime.now().toUtc();
+  isar.upsertTrackSync(record);
 }
 
 final _isarTracksChangeSignalProvider = StreamProvider<int>((ref) async* {

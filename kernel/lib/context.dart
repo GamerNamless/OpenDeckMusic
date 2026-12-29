@@ -60,9 +60,18 @@ class _InjectWatcher {
   void notifyAvailable(Object service) {
     if (ownerScope.isDisposed) return;
     _teardownBinding();
+    if (ownerScope.isDisposed) return;
     final binding = ownerScope.createChild(debugName: 'inject:$serviceKey');
     _activeBinding = binding;
-    onAvailable(service, binding);
+    try {
+      onAvailable(service, binding);
+    } catch (_) {
+      _activeBinding = null;
+      if (!binding.isDisposed) {
+        unawaited(binding.dispose().catchError((Object _) {}));
+      }
+      rethrow;
+    }
   }
 
   void notifyRemoved() {
@@ -73,7 +82,7 @@ class _InjectWatcher {
     final active = _activeBinding;
     _activeBinding = null;
     if (active != null && !active.isDisposed) {
-      unawaited(active.dispose());
+      unawaited(active.dispose().catchError((Object _) {}));
     }
   }
 }
@@ -137,7 +146,14 @@ class _KernelBus {
       throw ServiceAlreadyProvidedException(key);
     }
     _baseServices[key] = service;
-    final effective = _recomputeEffective(key)!;
+    final Object effective;
+    try {
+      effective = _recomputeEffective(key)!;
+    } catch (_) {
+      _baseServices.remove(key);
+      _effectiveServices.remove(key);
+      rethrow;
+    }
 
     scope.add(() {
       if (identical(_baseServices[key], service)) {
@@ -177,12 +193,7 @@ class _KernelBus {
     final stack = _interceptors.putIfAbsent(key, () => <_InterceptorEntry>[]);
     stack.add(entry);
 
-    if (_baseServices.containsKey(key)) {
-      final effective = _recomputeEffective(key)!;
-      _notifyAvailable(key, effective);
-    }
-
-    interceptorScope.add(() {
+    void removeEntry() {
       final currentStack = _interceptors[key];
       if (currentStack != null) {
         currentStack.removeWhere((item) => item.id == entry.id);
@@ -194,7 +205,20 @@ class _KernelBus {
         final effective = _recomputeEffective(key)!;
         _notifyAvailable(key, effective);
       }
-    });
+    }
+
+    try {
+      if (_baseServices.containsKey(key)) {
+        final effective = _recomputeEffective(key)!;
+        _notifyAvailable(key, effective);
+      }
+    } catch (_) {
+      removeEntry();
+      unawaited(interceptorScope.dispose().catchError((Object _) {}));
+      rethrow;
+    }
+
+    interceptorScope.add(removeEntry);
 
     return interceptorScope;
   }
@@ -235,7 +259,12 @@ class _KernelBus {
 
     final existing = _effectiveServices[key];
     if (existing != null) {
-      watcher.notifyAvailable(existing);
+      try {
+        watcher.notifyAvailable(existing);
+      } catch (_) {
+        unawaited(watcherScope.dispose().catchError((Object _) {}));
+        rethrow;
+      }
     }
 
     return watcherScope;
@@ -409,8 +438,17 @@ class AppContext {
   /// Returns `true` if service [name] is currently provided.
   bool has(String name) => _bus.has(_qualify(name));
 
-  /// All currently provided service names in the kernel bus.
-  Set<String> get serviceNames => _bus.serviceNames;
+  /// All currently provided service names visible in this context's namespace.
+  Set<String> get serviceNames {
+    final ns = namespace;
+    if (ns == null) return _bus.serviceNames;
+    final prefix = '$ns::';
+    return Set<String>.unmodifiable(
+      _bus.serviceNames
+          .where((k) => k.startsWith(prefix))
+          .map((k) => k.substring(prefix.length)),
+    );
+  }
 
   /// Reactively binds to service [name]: invokes [onReady] immediately if
   /// already provided, or later as soon as another plugin provides it.

@@ -13,13 +13,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       nullptr, TRUE, L"Local\\OpenDeckMusic_SingleInstance_Mutex_v1");
   if (single_instance_mutex && ::GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"OpenDeck Music");
-    if (!existing) {
-      existing = ::FindWindowW(nullptr, L"OpenDeck Music");
-    }
     if (existing) {
+      DWORD pid = 0;
+      ::GetWindowThreadProcessId(existing, &pid);
+      if (pid != 0) {
+        ::AllowSetForegroundWindow(pid);
+      }
       ::PostMessageW(existing, FlutterWindow::kActivateExistingMsg, 0, 0);
-      ::ShowWindow(existing, SW_RESTORE);
-      ::SetForegroundWindow(existing);
     }
     ::CloseHandle(single_instance_mutex);
     return EXIT_SUCCESS;

@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/system/listening_stats_plugin.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/theme/app_theme.dart';
-import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../library/library_controller.dart';
@@ -29,6 +29,7 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
   String _search = '';
   String? _sourceFilter;
   bool _showHidden = false;
+  bool _isCopying = false;
 
   Widget _smartPlaylistChip({
     required String label,
@@ -57,7 +58,12 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     final feed = ref.watch(waveFeedControllerProvider);
     final feedNotifier = ref.read(waveFeedControllerProvider.notifier);
     final playerNotifier = ref.read(playerControllerProvider.notifier);
-    final playerState = ref.watch(playerControllerProvider);
+    final playerSnap = ref.watch(
+      playerControllerProvider.select(
+        (s) => (currentTrackKey: s.currentTrack?.key, isPlaying: s.isPlaying),
+      ),
+    );
+    final netPolicy = ref.watch(networkPolicyControllerProvider);
     final hiddenPlaylists = ref.watch(hiddenPlaylistsProvider);
     final hiddenPlaylistsNotifier = ref.read(hiddenPlaylistsProvider.notifier);
     final allCachedTracks =
@@ -71,8 +77,8 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
         playlist: selected,
         isHidden: selectedHidden,
         isLoading: feed.isLoadingPlaylist,
-        currentTrackKey: playerState.currentTrack?.key,
-        isPlaying: playerState.isPlaying,
+        currentTrackKey: playerSnap.currentTrackKey,
+        isPlaying: playerSnap.isPlaying,
         onBack: feedNotifier.closePlaylist,
         onPlayAll: selected.tracks.isNotEmpty
             ? () => playerNotifier.setQueueAndPlay(selected.tracks)
@@ -83,29 +89,37 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
         onRemoveTrack: selected.source == 'custom'
             ? (track) => feedNotifier.removeTrackFromPlaylist(selected, track)
             : null,
-        onToggleHidden: () => selectedHidden
-            ? hiddenPlaylistsNotifier.show(selected.key)
-            : hiddenPlaylistsNotifier.hide(selected.key),
-        onCopyToLocal: selected.tracks.isNotEmpty
+        onToggleHidden: selected.source == 'smart'
+            ? null
+            : () => selectedHidden
+                  ? hiddenPlaylistsNotifier.show(selected.key)
+                  : hiddenPlaylistsNotifier.hide(selected.key),
+        onCopyToLocal: selected.tracks.isNotEmpty && !_isCopying
             ? () async {
-                final copyName = '${selected.name} (копия)';
-                final created = await feedNotifier.createPlaylist(
-                  name: copyName,
-                  description: 'Перенесено из ${selected.source}',
-                );
-                if (created != null) {
-                  for (final t in selected.tracks) {
-                    await feedNotifier.addTrackToPlaylist(created, t);
-                  }
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Создана локальная копия «$copyName» (${selected.tracks.length} тр.)',
-                        ),
-                      ),
+                setState(() => _isCopying = true);
+                try {
+                  final copyName = '${selected.name} (копия)';
+                  final created = await feedNotifier.createPlaylist(
+                    name: copyName,
+                    description: 'Перенесено из ${selected.source}',
+                  );
+                  if (created != null) {
+                    await feedNotifier.addTracksToPlaylist(
+                      created,
+                      selected.tracks,
                     );
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Создана локальная копия «$copyName» (${selected.tracks.length} тр.)',
+                          ),
+                        ),
+                      );
+                    }
                   }
+                } finally {
+                  if (mounted) setState(() => _isCopying = false);
                 }
               }
             : null,
@@ -288,94 +302,106 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                   ),
                   if (allCachedTracks.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    SingleChildScrollView(
-                      key: const Key('collections-smart-playlists'),
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _smartPlaylistChip(
-                            label: 'Тренировка (125+ BPM)',
-                            icon: Icons.bolt_rounded,
-                            tracks: allCachedTracks
-                                .where((t) => (t.bpm ?? 0) >= 125)
-                                .toList(),
-                            onOpen: (items) => feedNotifier.openPlaylist(
-                              Playlist(
-                                id: 'smart_workout',
-                                source: 'smart',
-                                name: 'Тренировка (125+ BPM)',
-                                description: 'Умный плейлист по темпу',
-                                tracks: items,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          _smartPlaylistChip(
-                            label: 'Чилл (<95 BPM)',
-                            icon: Icons.nightlight_round,
-                            tracks: allCachedTracks
-                                .where(
-                                  (t) =>
-                                      t.bpm != null &&
-                                      t.bpm! > 0 &&
-                                      t.bpm! < 95,
-                                )
-                                .toList(),
-                            onOpen: (items) => feedNotifier.openPlaylist(
-                              Playlist(
-                                id: 'smart_chill',
-                                source: 'smart',
-                                name: 'Чилл (<95 BPM)',
-                                description: 'Умный плейлист спокойных треков',
-                                tracks: items,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          _smartPlaylistChip(
-                            label: 'Оффлайн',
-                            icon: Icons.offline_pin_rounded,
-                            tracks: allCachedTracks
-                                .where(
-                                  (t) => OfflineCachePolicy.isValidAudioFile(
-                                    t.localPath,
+                    Builder(
+                      builder: (context) {
+                        final cachedByKey = <String, Track>{
+                          for (final t in allCachedTracks) t.key: t,
+                        };
+                        final recentTracks = <Track>[];
+                        final seenRecent = <String>{};
+                        for (final h in statsState.recent) {
+                          if (!seenRecent.add(h.trackKey)) continue;
+                          final found = cachedByKey[h.trackKey];
+                          if (found != null) recentTracks.add(found);
+                        }
+                        return SingleChildScrollView(
+                          key: const Key('collections-smart-playlists'),
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              _smartPlaylistChip(
+                                label: 'Тренировка (125+ BPM)',
+                                icon: Icons.bolt_rounded,
+                                tracks: allCachedTracks
+                                    .where((t) => (t.bpm ?? 0) >= 125)
+                                    .toList(),
+                                onOpen: (items) => feedNotifier.openPlaylist(
+                                  Playlist(
+                                    id: 'smart_workout',
+                                    source: 'smart',
+                                    name: 'Тренировка (125+ BPM)',
+                                    description: 'Умный плейлист по темпу',
+                                    tracks: items,
                                   ),
-                                )
-                                .toList(),
-                            onOpen: (items) => feedNotifier.openPlaylist(
-                              Playlist(
-                                id: 'smart_offline',
-                                source: 'smart',
-                                name: 'Оффлайн-треки',
-                                description: 'Готовы к воспроизведению без сети',
-                                tracks: items,
-                              ),
-                            ),
-                          ),
-                          if (statsState.recentTrackKeys.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            _smartPlaylistChip(
-                              label: 'Недавно слушали',
-                              icon: Icons.history_rounded,
-                              tracks: [
-                                for (final h in statsState.recent)
-                                  ...allCachedTracks.where(
-                                    (t) => t.key == h.trackKey,
-                                  ),
-                              ],
-                              onOpen: (items) => feedNotifier.openPlaylist(
-                                Playlist(
-                                  id: 'smart_recent',
-                                  source: 'smart',
-                                  name: 'Недавно слушали',
-                                  description: 'Локальная история прослушиваний',
-                                  tracks: items,
                                 ),
                               ),
-                            ),
-                          ],
-                        ],
-                      ),
+                              const SizedBox(width: 6),
+                              _smartPlaylistChip(
+                                label: 'Чилл (<95 BPM)',
+                                icon: Icons.nightlight_round,
+                                tracks: allCachedTracks
+                                    .where(
+                                      (t) =>
+                                          t.bpm != null &&
+                                          t.bpm! > 0 &&
+                                          t.bpm! < 95,
+                                    )
+                                    .toList(),
+                                onOpen: (items) => feedNotifier.openPlaylist(
+                                  Playlist(
+                                    id: 'smart_chill',
+                                    source: 'smart',
+                                    name: 'Чилл (<95 BPM)',
+                                    description:
+                                        'Умный плейлист спокойных треков',
+                                    tracks: items,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _smartPlaylistChip(
+                                label: 'Оффлайн',
+                                icon: Icons.offline_pin_rounded,
+                                tracks: allCachedTracks
+                                    .where(
+                                      (t) =>
+                                          t.localPath != null &&
+                                          t.localPath!.isNotEmpty,
+                                    )
+                                    .toList(),
+                                onOpen: (items) => feedNotifier.openPlaylist(
+                                  Playlist(
+                                    id: 'smart_offline',
+                                    source: 'smart',
+                                    name: 'Оффлайн-треки',
+                                    description:
+                                        'Готовы к воспроизведению без сети',
+                                    tracks: items,
+                                  ),
+                                ),
+                              ),
+                              if (recentTracks.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                _smartPlaylistChip(
+                                  label: 'Недавно слушали',
+                                  icon: Icons.history_rounded,
+                                  tracks: recentTracks,
+                                  onOpen: (items) => feedNotifier.openPlaylist(
+                                    Playlist(
+                                      id: 'smart_recent',
+                                      source: 'smart',
+                                      name: 'Недавно слушали',
+                                      description:
+                                          'Локальная история прослушиваний',
+                                      tracks: items,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ],
@@ -469,6 +495,8 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                     key: Key('collection-card-${pl.key}'),
                     playlist: pl,
                     isHidden: hiddenPlaylists.contains(pl.key),
+                    proxyUrl: netPolicy.proxyUrl,
+                    dataSaver: netPolicy.dataSaver,
                     onOpen: () => feedNotifier.openPlaylist(pl),
                     onToggleHidden: () {
                       final isHidden = hiddenPlaylists.contains(pl.key);
@@ -496,6 +524,8 @@ class _PlaylistGridCard extends StatefulWidget {
     super.key,
     required this.playlist,
     required this.isHidden,
+    required this.proxyUrl,
+    required this.dataSaver,
     required this.onOpen,
     required this.onToggleHidden,
     required this.onDelete,
@@ -503,6 +533,8 @@ class _PlaylistGridCard extends StatefulWidget {
 
   final Playlist playlist;
   final bool isHidden;
+  final String proxyUrl;
+  final bool dataSaver;
   final VoidCallback onOpen;
   final VoidCallback onToggleHidden;
   final VoidCallback? onDelete;
@@ -548,10 +580,11 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                   fit: StackFit.expand,
                   children: [
                     if (pl.coverUrl != null && pl.coverUrl!.isNotEmpty)
-                      Image.network(
-                        pl.coverUrl!,
-                        cacheWidth: optimalCoverCacheWidth(context, 190),
-                        filterQuality: FilterQuality.low,
+                      CachedArtworkImage(
+                        url: pl.coverUrl!,
+                        logicalSize: 190,
+                        proxyUrl: widget.proxyUrl,
+                        dataSaver: widget.dataSaver,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => _GradientCover(
                           gradA: gradA,
@@ -775,7 +808,7 @@ class _PlaylistDetailView extends StatelessWidget {
   final VoidCallback? onPlayAll;
   final ValueChanged<int> onPlayIndex;
   final ValueChanged<Track> onToggleLike;
-  final VoidCallback onToggleHidden;
+  final VoidCallback? onToggleHidden;
   final VoidCallback? onCopyToLocal;
   final ValueChanged<Track>? onRemoveTrack;
   final VoidCallback? onDeletePlaylist;
@@ -809,17 +842,20 @@ class _PlaylistDetailView extends StatelessWidget {
               onPressed: onCopyToLocal,
               icon: const Icon(Icons.copy_all_rounded, size: 20),
             ),
-          IconButton(
-            key: const Key('collection-detail-hide'),
-            tooltip: isHidden ? 'Вернуть в коллекцию' : 'Скрыть из коллекции',
-            onPressed: onToggleHidden,
-            icon: Icon(
-              isHidden
-                  ? Icons.visibility_rounded
-                  : Icons.visibility_off_outlined,
-              size: 20,
+          if (onToggleHidden != null)
+            IconButton(
+              key: const Key('collection-detail-hide'),
+              tooltip: isHidden
+                  ? 'Вернуть в коллекцию'
+                  : 'Скрыть из коллекции',
+              onPressed: onToggleHidden,
+              icon: Icon(
+                isHidden
+                    ? Icons.visibility_rounded
+                    : Icons.visibility_off_outlined,
+                size: 20,
+              ),
             ),
-          ),
           if (onDeletePlaylist != null)
             IconButton(
               key: const Key('collection-detail-delete'),

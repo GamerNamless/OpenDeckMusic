@@ -69,6 +69,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (_activeSection != _SettingsSection.all &&
         _activeSection != _SettingsSection.diagnostics) {
       setState(() => _activeSection = _SettingsSection.diagnostics);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = _logsSectionKey.currentContext;
+        if (mounted && ctx != null) {
+          Scrollable.ensureVisible(
+            ctx,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      });
       return;
     }
     final ctx = _logsSectionKey.currentContext;
@@ -101,7 +111,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         title: 'Пароль для шифрования токенов',
         hint: 'Придумайте пароль для защиты OAuth-токенов в архиве',
       );
-      if (passphrase == null || passphrase.isEmpty) return;
+      if (passphrase == null || passphrase.isEmpty || !mounted) return;
     }
 
     setState(() {
@@ -171,52 +181,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _handleImport() async {
-    final pathController = TextEditingController();
-    final passController = TextEditingController();
     final result = await showDialog<({String path, String passphrase})?>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Импорт библиотеки из ZIP'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: pathController,
-              decoration: const InputDecoration(
-                labelText: 'Путь к music_backup_*.zip',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: passController,
-              obscureText: true,
-              decoration: const InputDecoration(
-                labelText: 'Пароль токенов (если экспортировались)',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(null),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop((
-              path: pathController.text.trim(),
-              passphrase: passController.text,
-            )),
-            child: const Text('Импортировать'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ImportZipDialog(),
     );
-    pathController.dispose();
-    passController.dispose();
 
-    if (result == null || result.path.isEmpty) return;
+    if (result == null || result.path.isEmpty || !mounted) return;
 
     setState(() {
       _backupBusy = true;
@@ -313,36 +283,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<String?> _promptPassphrase({
     required String title,
     required String hint,
-  }) async {
-    final controller = TextEditingController();
-    try {
-      return await showDialog<String?>(
-        context: context,
-        builder: (dialogCtx) => AlertDialog(
-          title: Text(title),
-          content: TextField(
-            controller: controller,
-            obscureText: true,
-            decoration: InputDecoration(
-              labelText: hint,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(null),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(controller.text),
-              child: const Text('Продолжить'),
-            ),
-          ],
-        ),
-      );
-    } finally {
-      controller.dispose();
-    }
+  }) {
+    return showDialog<String?>(
+      context: context,
+      builder: (_) => _PassphraseDialog(title: title, hint: hint),
+    );
   }
 
   @override
@@ -371,8 +316,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _activeSection == _SettingsSection.general;
     final showAppearance =
         _activeSection == _SettingsSection.all ||
-        _activeSection == _SettingsSection.appearance ||
-        _activeSection == _SettingsSection.general;
+        _activeSection == _SettingsSection.appearance;
     final showSound = _activeSection == _SettingsSection.sound;
     final showStorage = _activeSection == _SettingsSection.storage;
     final showBackground =
@@ -726,6 +670,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
 
                       if (showSound) ...[
+                        if (showServices || showAppearance)
+                          const SizedBox(height: 20),
                         const SettingsGroupHeader(
                           icon: Icons.graphic_eq_rounded,
                           title: 'Звук и сеть',
@@ -738,6 +684,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ],
 
                       if (showStorage) ...[
+                        if (showServices || showAppearance || showSound)
+                          const SizedBox(height: 20),
                         const SettingsGroupHeader(
                           icon: Icons.cleaning_services_outlined,
                           title: 'Хранилище, бэкапы и статистика',
@@ -872,19 +820,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                           'Управление плеером даже из свёрнутого в трей состояния',
                                         ),
                                         value: hotkeysActive,
-                                        onChanged: (enabled) {
+                                        onChanged: (enabled) async {
                                           final kernel = ref.read(
                                             kernelProvider.notifier,
                                           );
                                           if (enabled &&
                                               !(hotkeyPlugin?.isMounted ??
                                                   false)) {
-                                            kernel.setPluginEnabled(
+                                            await kernel.setPluginEnabled(
                                               GlobalHotkeysPlugin.pluginId,
                                               enabled: true,
                                             );
                                           }
-                                          kernel.updatePluginConfig(
+                                          await kernel.updatePluginConfig(
                                             GlobalHotkeysPlugin.pluginId,
                                             {'enabled': enabled},
                                           );
@@ -1308,6 +1256,112 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ImportZipDialog extends StatefulWidget {
+  const _ImportZipDialog();
+
+  @override
+  State<_ImportZipDialog> createState() => _ImportZipDialogState();
+}
+
+class _ImportZipDialogState extends State<_ImportZipDialog> {
+  final TextEditingController _pathCtrl = TextEditingController();
+  final TextEditingController _passCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _pathCtrl.dispose();
+    _passCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Импорт библиотеки из ZIP'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _pathCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Путь к music_backup_*.zip',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _passCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'Пароль токенов (если экспортировались)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop((
+            path: _pathCtrl.text.trim(),
+            passphrase: _passCtrl.text,
+          )),
+          child: const Text('Импортировать'),
+        ),
+      ],
+    );
+  }
+}
+
+class _PassphraseDialog extends StatefulWidget {
+  const _PassphraseDialog({required this.title, required this.hint});
+
+  final String title;
+  final String hint;
+
+  @override
+  State<_PassphraseDialog> createState() => _PassphraseDialogState();
+}
+
+class _PassphraseDialogState extends State<_PassphraseDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctrl,
+        obscureText: true,
+        decoration: InputDecoration(
+          labelText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(null),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('Продолжить'),
+        ),
+      ],
     );
   }
 }

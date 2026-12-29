@@ -88,6 +88,8 @@ class SystemUpdateService {
   Future<UpdateCheckResult>? _inFlight;
   Future<UpdateInstallState>? _installInFlight;
 
+  bool get isDisposed => _disposed;
+
   Future<UpdateCheckResult> checkForUpdates({
     bool manual = false,
     bool skipIfFresh = false,
@@ -118,14 +120,18 @@ class SystemUpdateService {
     }
 
     state.value = state.value.copyWith(isChecking: true);
+    http.Client? ownedPolicyClient;
     try {
       final policy = context?.tryGet<NetworkPolicyService>(
         NetworkPolicyService.serviceName,
       );
+      ownedPolicyClient = httpClient == null
+          ? policy?.createPackageHttpClient()
+          : null;
       final checker = UpdateChecker(
         repositorySlug: repositorySlug,
         currentVersion: UpdateChecker.currentAppVersion,
-        httpClient: httpClient ?? policy?.createPackageHttpClient(),
+        httpClient: httpClient ?? ownedPolicyClient,
       );
       final result = await checker.checkForUpdates();
       if (_disposed) return result;
@@ -150,12 +156,12 @@ class SystemUpdateService {
       }
       return result;
     } catch (error, stack) {
+      final fallback = UpdateCheckResult(
+        status: UpdateStatus.error,
+        currentVersion: UpdateChecker.currentAppVersion,
+        message: 'Ошибка проверки обновлений: $error',
+      );
       if (!_disposed) {
-        final fallback = UpdateCheckResult(
-          status: UpdateStatus.error,
-          currentVersion: UpdateChecker.currentAppVersion,
-          message: 'Ошибка проверки обновлений: $error',
-        );
         state.value = state.value.copyWith(
           isChecking: false,
           lastResult: fallback,
@@ -168,7 +174,9 @@ class SystemUpdateService {
         error: error,
         stackTrace: stack,
       );
-      return state.value.lastResult!;
+      return fallback;
+    } finally {
+      ownedPolicyClient?.close();
     }
   }
 
@@ -302,7 +310,7 @@ class SystemUpdatePlugin implements Plugin {
         );
         ctx.trackTimer(
           Timer.periodic(Duration(hours: checkIntervalHours), (_) {
-            unawaited(service.checkForUpdates(manual: false, skipIfFresh: true));
+            unawaited(service.checkForUpdates(manual: false, skipIfFresh: false));
           }),
         );
       }
@@ -322,6 +330,7 @@ final allowAutoUpdateCheckProvider = Provider<bool>((ref) => false);
 
 /// Live state of the mounted `system:update_checker` kernel module.
 class SystemUpdateController extends Notifier<SystemUpdateState> {
+  SystemUpdateService? _boundService;
   ValueListenable<SystemUpdateState>? _bound;
   VoidCallback? _listener;
 
@@ -333,13 +342,14 @@ class SystemUpdateController extends Notifier<SystemUpdateState> {
       SystemUpdatePlugin.serviceName,
     );
     _unbind();
-    if (service == null) {
+    if (service == null || service.isDisposed) {
       return const SystemUpdateState(autoCheckOnStart: false);
     }
 
+    _boundService = service;
     _bound = service.state;
     _listener = () {
-      if (ref.mounted) {
+      if (ref.mounted && !service.isDisposed) {
         state = service.state.value;
       }
     };
@@ -348,11 +358,18 @@ class SystemUpdateController extends Notifier<SystemUpdateState> {
   }
 
   void _unbind() {
-    if (_bound != null && _listener != null) {
-      _bound!.removeListener(_listener!);
+    try {
+      if (_bound != null &&
+          _listener != null &&
+          _boundService?.isDisposed != true) {
+        _bound!.removeListener(_listener!);
+      }
+    } catch (_) {
+    } finally {
+      _boundService = null;
+      _bound = null;
+      _listener = null;
     }
-    _bound = null;
-    _listener = null;
   }
 
   Future<UpdateCheckResult?> checkNow() async {

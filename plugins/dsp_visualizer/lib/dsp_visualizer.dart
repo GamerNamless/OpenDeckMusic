@@ -15,17 +15,28 @@ class PooledRustVisualizerService implements VisualizerDspService {
     required this._engine,
     required this.bandCount,
     this.maxFrameSamples = 4096,
-  }) : _pcmPtr = calloc<ffi.Float>(maxFrameSamples),
-       _outPtr = calloc<ffi.Float>(bandCount),
-       _output = Float32List(bandCount);
+  }) : assert(bandCount > 0),
+       assert(maxFrameSamples > 0),
+       _output = Float32List(bandCount) {
+    if (bandCount <= 0 || maxFrameSamples <= 0) {
+      throw ArgumentError('bandCount and maxFrameSamples must be > 0');
+    }
+    _pcmPtr = calloc<ffi.Float>(maxFrameSamples);
+    try {
+      _outPtr = calloc<ffi.Float>(bandCount);
+    } catch (_) {
+      calloc.free(_pcmPtr);
+      rethrow;
+    }
+  }
 
   final RustAudioEngine _engine;
   @override
   final int bandCount;
   final int maxFrameSamples;
 
-  final ffi.Pointer<ffi.Float> _pcmPtr;
-  final ffi.Pointer<ffi.Float> _outPtr;
+  late final ffi.Pointer<ffi.Float> _pcmPtr;
+  late final ffi.Pointer<ffi.Float> _outPtr;
   final Float32List _output;
 
   bool _disposed = false;
@@ -60,7 +71,12 @@ class PooledRustVisualizerService implements VisualizerDspService {
       outPtr: _outPtr,
       outLen: bandCount,
     );
-    _output.setRange(0, written, _outPtr.asTypedList(written));
+    if (written > 0) {
+      _output.setRange(0, written, _outPtr.asTypedList(written));
+    }
+    if (written < bandCount) {
+      _output.fillRange(written, bandCount, 0.0);
+    }
     return Float32List.fromList(_output);
   }
 
@@ -99,6 +115,7 @@ class _FallbackDartVisualizerService implements VisualizerDspService {
 
   @override
   Float32List computeFft(Float32List pcm, int sampleRate) {
+    if (bandCount <= 0) return Float32List(0);
     final out = Float32List(bandCount);
     if (pcm.isEmpty || sampleRate <= 0) return out;
     final n = math.min(pcm.length, 256);
@@ -109,7 +126,9 @@ class _FallbackDartVisualizerService implements VisualizerDspService {
       var re = 0.0;
       var im = 0.0;
       for (var i = 0; i < n; i++) {
-        final w = 0.5 - 0.5 * math.cos(2.0 * math.pi * i / (n - 1));
+        final w = n > 1
+            ? 0.5 - 0.5 * math.cos(2.0 * math.pi * i / (n - 1))
+            : 1.0;
         final s = pcm[start + i] * w;
         final a = omega * i;
         re += s * math.cos(a);

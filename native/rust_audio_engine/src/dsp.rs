@@ -13,7 +13,13 @@ pub fn compute_rms_db(pcm: &[f32]) -> f32 {
     if pcm.is_empty() {
         return -120.0;
     }
-    let sum_sq: f64 = pcm.iter().map(|&s| (s as f64) * (s as f64)).sum();
+    let sum_sq: f64 = pcm
+        .iter()
+        .map(|&s| {
+            let clean = if s.is_finite() { s as f64 } else { 0.0 };
+            clean * clean
+        })
+        .sum();
     let rms = (sum_sq / pcm.len() as f64).sqrt();
     if !rms.is_finite() || rms <= 1e-6 {
         return -120.0;

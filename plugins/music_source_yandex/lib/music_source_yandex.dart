@@ -22,6 +22,7 @@ class YandexMusicSource implements MusicSource {
   static const sourceKey = 'yandex';
   static const _yandexClientHeader = 'YandexMusicAndroid/24023621';
   static const _downloadSignSalt = 'XGRlBW9FXlekgbPrRHuSiA';
+  static const Duration _httpTimeout = Duration(seconds: 15);
 
   final http.Client _http;
   final TokenVault _vault;
@@ -285,6 +286,7 @@ class YandexMusicSource implements MusicSource {
 
   Stream<Map<String, dynamic>> _fetchRawWaveSequence() async* {
     final seenIds = <String>{};
+    final seenCursors = <String>{};
     String? queueCursor;
 
     // Truly continuous lazy wave generator (zero artificial 4/10 batch cap):
@@ -308,12 +310,15 @@ class YandexMusicSource implements MusicSource {
         if (idStr != null && idStr.isNotEmpty) {
           lastTrackId = idStr;
           if (!seenIds.add(idStr)) continue;
+          addedInBatch++;
         }
-        addedInBatch++;
         yield item;
       }
 
-      if (addedInBatch == 0 || sequence.length < 3 || lastTrackId == null) {
+      if (addedInBatch == 0 ||
+          sequence.length < 3 ||
+          lastTrackId == null ||
+          !seenCursors.add(lastTrackId)) {
         break;
       }
       queueCursor = lastTrackId;
@@ -515,9 +520,19 @@ class YandexMusicSource implements MusicSource {
   /// Appends [track] to a user-owned Yandex Music playlist (`kind`).
   Future<void> addTrackToPlaylist(String playlistId, Track track) async {
     final uid = await _requireUid();
-    final kind = playlistId.contains(':')
-        ? playlistId.split(':').last
-        : playlistId;
+    late final String kind;
+    if (playlistId.contains(':')) {
+      final parts = playlistId.split(':');
+      final ownerUid = parts.first.trim();
+      if (ownerUid.isNotEmpty && ownerUid != uid) {
+        throw StateError(
+          'Нельзя добавлять треки в чужой плейлист Яндекс.Музыки ($playlistId).',
+        );
+      }
+      kind = parts.sublist(1).join(':');
+    } else {
+      kind = playlistId;
+    }
     final plJson = await _getJson('/users/$uid/playlists/$kind');
     final pl = plJson['result'] as Map<String, dynamic>? ?? const {};
     final revision = (pl['revision'] as num?)?.toInt() ?? 1;
@@ -698,7 +713,10 @@ class YandexMusicSource implements MusicSource {
     final json = await _getJson('/tracks/$trackId');
     final list = json['result'];
     if (list is List && list.isNotEmpty && list.first is Map<String, dynamic>) {
-      final track = _mapAndFilterItem(list.first as Map<String, dynamic>);
+      final track = _mapAndFilterItem(
+        list.first as Map<String, dynamic>,
+        applyAdFilter: false,
+      );
       if (track != null) return track;
     }
     throw StateError('Yandex Music track "$trackId" not found.');
@@ -790,14 +808,16 @@ class YandexMusicSource implements MusicSource {
   Future<Uri> _resolveDownloadInfoUrl(String downloadInfoUrl) async {
     final infoUri = Uri.parse(downloadInfoUrl);
     final token = (await _vault.readSession(id))?.accessToken;
-    final response = await _http.get(
-      infoUri,
-      headers: <String, String>{
-        if (token != null && token.isNotEmpty) 'Authorization': 'OAuth $token',
-        'X-Yandex-Music-Client': _yandexClientHeader,
-        'Accept': 'application/xml, application/json, */*',
-      },
-    );
+    final response = await _http
+        .get(
+          infoUri,
+          headers: <String, String>{
+            if (token != null && token.isNotEmpty) 'Authorization': 'OAuth $token',
+            'X-Yandex-Music-Client': _yandexClientHeader,
+            'Accept': 'application/xml, application/json, */*',
+          },
+        )
+        .timeout(_httpTimeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw http.ClientException(
         'Yandex download-info error (${response.statusCode})',
@@ -898,15 +918,17 @@ class YandexMusicSource implements MusicSource {
     if (token == null || token.isEmpty) {
       throw StateError('Yandex Music is not authenticated.');
     }
-    final response = await _http.get(
-      Uri.parse('$baseUrl$path'),
-      headers: <String, String>{
-        'Authorization': 'OAuth $token',
-        'X-Yandex-Music-Client': _yandexClientHeader,
-        'Accept': 'application/json',
-        'Accept-Language': 'ru',
-      },
-    );
+    final response = await _http
+        .get(
+          Uri.parse('$baseUrl$path'),
+          headers: <String, String>{
+            'Authorization': 'OAuth $token',
+            'X-Yandex-Music-Client': _yandexClientHeader,
+            'Accept': 'application/json',
+            'Accept-Language': 'ru',
+          },
+        )
+        .timeout(_httpTimeout);
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw _YandexAuthRejectedException(
         'Яндекс.Музыка отклонила токен (HTTP ${response.statusCode}). '
@@ -919,7 +941,15 @@ class YandexMusicSource implements MusicSource {
         Uri.parse('$baseUrl$path'),
       );
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException(
+        'Yandex Music API returned non-object JSON for $path',
+      );
+    }
+    return decoded;
   }
 
   Future<Map<String, dynamic>> _postForm(
@@ -930,16 +960,18 @@ class YandexMusicSource implements MusicSource {
     if (token == null || token.isEmpty) {
       throw StateError('Yandex Music is not authenticated.');
     }
-    final response = await _http.post(
-      Uri.parse('$baseUrl$path'),
-      headers: <String, String>{
-        'Authorization': 'OAuth $token',
-        'X-Yandex-Music-Client': _yandexClientHeader,
-        'Accept': 'application/json',
-        'Accept-Language': 'ru',
-      },
-      body: body,
-    );
+    final response = await _http
+        .post(
+          Uri.parse('$baseUrl$path'),
+          headers: <String, String>{
+            'Authorization': 'OAuth $token',
+            'X-Yandex-Music-Client': _yandexClientHeader,
+            'Accept': 'application/json',
+            'Accept-Language': 'ru',
+          },
+          body: body,
+        )
+        .timeout(_httpTimeout);
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw _YandexAuthRejectedException(
         'Яндекс.Музыка отклонила токен (HTTP ${response.statusCode}). '
@@ -952,7 +984,15 @@ class YandexMusicSource implements MusicSource {
         Uri.parse('$baseUrl$path'),
       );
     }
-    return jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    final decoded = jsonDecode(
+      utf8.decode(response.bodyBytes, allowMalformed: true),
+    );
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException(
+        'Yandex Music API returned non-object JSON for $path',
+      );
+    }
+    return decoded;
   }
 
   static String? _cleanToken(String? raw) {
@@ -980,8 +1020,15 @@ class YandexMusicSource implements MusicSource {
       return callbackUri.queryParameters['access_token'];
     }
     if (callbackUri.fragment.isNotEmpty) {
-      final fragmentParams = Uri.splitQueryString(callbackUri.fragment);
-      return fragmentParams['access_token'];
+      try {
+        final fragmentParams = Uri.splitQueryString(callbackUri.fragment);
+        return fragmentParams['access_token'];
+      } catch (_) {
+        final match = RegExp(
+          r'(?:^|&)access_token=([^&]+)',
+        ).firstMatch(callbackUri.fragment);
+        return match?.group(1);
+      }
     }
     return null;
   }

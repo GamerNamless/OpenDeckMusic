@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/router/app_router.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../features/player/player_controller.dart';
 import 'artwork_cache.dart';
@@ -32,6 +33,11 @@ class MiniPlayerBar extends ConsumerWidget {
           volume: s.volume,
           errorMessage: s.errorMessage,
         ),
+      ),
+    );
+    final netPolicy = ref.watch(
+      networkPolicyControllerProvider.select(
+        (p) => (proxyUrl: p.proxyUrl, dataSaver: p.dataSaver),
       ),
     );
     final controller = ref.read(playerControllerProvider.notifier);
@@ -110,6 +116,8 @@ class MiniPlayerBar extends ConsumerWidget {
                                   child: CachedArtworkImage(
                                     url: track.coverUrl!,
                                     logicalSize: artSize,
+                                    proxyUrl: netPolicy.proxyUrl,
+                                    dataSaver: netPolicy.dataSaver,
                                     errorBuilder: (_, _, _) => fallbackArt(),
                                   ),
                                 ),
@@ -323,6 +331,7 @@ class MiniPlayerBar extends ConsumerWidget {
     'youtube' => 'YouTube',
     'spotify' => 'Spotify',
     'local' => 'Локально',
+    'radio' => 'Радио',
     _ => source,
   };
 }

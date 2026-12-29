@@ -164,6 +164,7 @@ class DownloadTrackUseCase {
         await for (final entity in _cacheDirectory.list(followLinks: false)) {
           if (entity is! File) continue;
           final name = entity.path.split(Platform.pathSeparator).last;
+          if (name.endsWith('.part')) continue;
           if (name.startsWith(prefix) &&
               OfflineCachePolicy.isValidFile(entity)) {
             return entity.path;
@@ -178,10 +179,8 @@ class DownloadTrackUseCase {
 
   Future<PlaybackSource> _resolvePlaybackSource(Track track) async {
     final existingLocal = track.localPath;
-    if (existingLocal != null &&
-        existingLocal.isNotEmpty &&
-        File(existingLocal).existsSync()) {
-      return LocalFileSource(existingLocal);
+    if (OfflineCachePolicy.isValidAudioFile(existingLocal)) {
+      return LocalFileSource(existingLocal!);
     }
     if (track.playbackSource != null) {
       return track.playbackSource!;
@@ -200,12 +199,17 @@ class DownloadTrackUseCase {
     void Function(DownloadProgress progress)? onProgress,
   }) async {
     final ownsClient = _httpClient == null;
-    final client = _httpClient ?? http.Client();
+    final clientFactory = _context.tryGet<http.Client Function()>(
+      'system:http_client_factory',
+    );
+    final client = _httpClient ?? clientFactory?.call() ?? http.Client();
     File? tempFile;
 
     try {
       final request = http.Request('GET', uri)..headers.addAll(headers);
-      final response = await client.send(request);
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 25));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw TrackDownloadException(
           'Сервер вернул HTTP ${response.statusCode} при загрузке аудио.',
@@ -235,21 +239,25 @@ class DownloadTrackUseCase {
       final total = response.contentLength;
 
       try {
-        await for (final chunk in response.stream) {
+        await for (final chunk in response.stream.timeout(
+          const Duration(seconds: 45),
+        )) {
           if (!checkedHeader && chunk.isNotEmpty) {
-            checkedHeader = true;
-            // Reject XML (<download-info> / <html>) or JSON error bodies saved as audio.
-            var firstByte = chunk.first;
+            int? firstNonWs;
             for (final b in chunk) {
               if (b != 0x20 && b != 0x0A && b != 0x0D && b != 0x09) {
-                firstByte = b;
+                firstNonWs = b;
                 break;
               }
             }
-            if (firstByte == 0x3C || firstByte == 0x7B) {
-              throw TrackDownloadException(
-                'Получен текстовый/XML-ответ вместо аудиоданных.',
-              );
+            if (firstNonWs != null) {
+              checkedHeader = true;
+              // Reject XML (<download-info> / <html>) or JSON error bodies saved as audio.
+              if (firstNonWs == 0x3C || firstNonWs == 0x7B) {
+                throw TrackDownloadException(
+                  'Получен текстовый/XML-ответ вместо аудиоданных.',
+                );
+              }
             }
           }
           sink.add(chunk);
@@ -269,6 +277,11 @@ class DownloadTrackUseCase {
 
       if (received == 0) {
         throw TrackDownloadException('Загружен пустой аудиофайл.');
+      }
+      if (total != null && total > 0 && received < total) {
+        throw TrackDownloadException(
+          'Загрузка аудио оборвалась ($received из $total байт).',
+        );
       }
 
       final target = File(finalPath);
@@ -301,11 +314,22 @@ class DownloadTrackUseCase {
     if (ct.contains('audio/wav') || ct.contains('audio/x-wav')) return 'wav';
     if (ct.contains('audio/mpeg') || ct.contains('audio/mp3')) return 'mp3';
     if (ct.contains('audio/flac')) return 'flac';
+    if (ct.contains('audio/webm')) return 'webm';
+    if (ct.contains('audio/opus')) return 'opus';
     if (ct.contains('audio/ogg')) return 'ogg';
     if (ct.contains('audio/mp4') || ct.contains('audio/aac')) return 'm4a';
 
     final path = uri.path.toLowerCase();
-    for (final ext in const ['m4a', 'mp3', 'flac', 'ogg', 'wav', 'aac']) {
+    for (final ext in const [
+      'm4a',
+      'mp3',
+      'flac',
+      'ogg',
+      'opus',
+      'webm',
+      'wav',
+      'aac',
+    ]) {
       if (path.endsWith('.$ext')) return ext;
     }
     return 'm4a';

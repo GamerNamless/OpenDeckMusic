@@ -53,14 +53,19 @@ const CachedTrackSchema = CollectionSchema(
       name: r'sourceId',
       type: IsarType.string,
     ),
-    r'tags': PropertySchema(id: 12, name: r'tags', type: IsarType.stringList),
-    r'title': PropertySchema(id: 13, name: r'title', type: IsarType.string),
+    r'streamUrl': PropertySchema(
+      id: 12,
+      name: r'streamUrl',
+      type: IsarType.string,
+    ),
+    r'tags': PropertySchema(id: 13, name: r'tags', type: IsarType.stringList),
+    r'title': PropertySchema(id: 14, name: r'title', type: IsarType.string),
     r'trackKey': PropertySchema(
-      id: 14,
+      id: 15,
       name: r'trackKey',
       type: IsarType.string,
     ),
-    r'year': PropertySchema(id: 15, name: r'year', type: IsarType.long),
+    r'year': PropertySchema(id: 16, name: r'year', type: IsarType.long),
   },
 
   estimateSize: _cachedTrackEstimateSize,
@@ -164,6 +169,12 @@ int _cachedTrackEstimateSize(
   }
   bytesCount += 3 + object.source.length * 3;
   bytesCount += 3 + object.sourceId.length * 3;
+  {
+    final value = object.streamUrl;
+    if (value != null) {
+      bytesCount += 3 + value.length * 3;
+    }
+  }
   bytesCount += 3 + object.tags.length * 3;
   {
     for (var i = 0; i < object.tags.length; i++) {
@@ -194,10 +205,11 @@ void _cachedTrackSerialize(
   writer.writeString(offsets[9], object.localPath);
   writer.writeString(offsets[10], object.source);
   writer.writeString(offsets[11], object.sourceId);
-  writer.writeStringList(offsets[12], object.tags);
-  writer.writeString(offsets[13], object.title);
-  writer.writeString(offsets[14], object.trackKey);
-  writer.writeLong(offsets[15], object.year);
+  writer.writeString(offsets[12], object.streamUrl);
+  writer.writeStringList(offsets[13], object.tags);
+  writer.writeString(offsets[14], object.title);
+  writer.writeString(offsets[15], object.trackKey);
+  writer.writeLong(offsets[16], object.year);
 }
 
 CachedTrack _cachedTrackDeserialize(
@@ -220,10 +232,11 @@ CachedTrack _cachedTrackDeserialize(
   object.localPath = reader.readStringOrNull(offsets[9]);
   object.source = reader.readString(offsets[10]);
   object.sourceId = reader.readString(offsets[11]);
-  object.tags = reader.readStringList(offsets[12]) ?? [];
-  object.title = reader.readString(offsets[13]);
-  object.trackKey = reader.readString(offsets[14]);
-  object.year = reader.readLongOrNull(offsets[15]);
+  object.streamUrl = reader.readStringOrNull(offsets[12]);
+  object.tags = reader.readStringList(offsets[13]) ?? [];
+  object.title = reader.readString(offsets[14]);
+  object.trackKey = reader.readString(offsets[15]);
+  object.year = reader.readLongOrNull(offsets[16]);
   return object;
 }
 
@@ -259,12 +272,14 @@ P _cachedTrackDeserializeProp<P>(
     case 11:
       return (reader.readString(offset)) as P;
     case 12:
-      return (reader.readStringList(offset) ?? []) as P;
+      return (reader.readStringOrNull(offset)) as P;
     case 13:
-      return (reader.readString(offset)) as P;
+      return (reader.readStringList(offset) ?? []) as P;
     case 14:
       return (reader.readString(offset)) as P;
     case 15:
+      return (reader.readString(offset)) as P;
+    case 16:
       return (reader.readLongOrNull(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -2174,6 +2189,165 @@ extension CachedTrackQueryFilter
   }
 
   QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlIsNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNull(property: r'streamUrl'),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlIsNotNull() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        const FilterCondition.isNotNull(property: r'streamUrl'),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlEqualTo(String? value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlGreaterThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(
+          include: include,
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlLessThan(
+    String? value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.lessThan(
+          include: include,
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlBetween(
+    String? lower,
+    String? upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.between(
+          property: r'streamUrl',
+          lower: lower,
+          includeLower: includeLower,
+          upper: upper,
+          includeUpper: includeUpper,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlStartsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.startsWith(
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlEndsWith(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.endsWith(
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlContains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.contains(
+          property: r'streamUrl',
+          value: value,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlMatches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.matches(
+          property: r'streamUrl',
+          wildcard: pattern,
+          caseSensitive: caseSensitive,
+        ),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlIsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.equalTo(property: r'streamUrl', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
+  streamUrlIsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(
+        FilterCondition.greaterThan(property: r'streamUrl', value: ''),
+      );
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterFilterCondition>
   tagsElementEqualTo(String value, {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(
@@ -2887,6 +3061,18 @@ extension CachedTrackQuerySortBy
     });
   }
 
+  QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> sortByStreamUrl() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'streamUrl', Sort.asc);
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> sortByStreamUrlDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'streamUrl', Sort.desc);
+    });
+  }
+
   QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> sortByTitle() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'title', Sort.asc);
@@ -3082,6 +3268,18 @@ extension CachedTrackQuerySortThenBy
     });
   }
 
+  QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> thenByStreamUrl() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'streamUrl', Sort.asc);
+    });
+  }
+
+  QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> thenByStreamUrlDesc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'streamUrl', Sort.desc);
+    });
+  }
+
   QueryBuilder<CachedTrack, CachedTrack, QAfterSortBy> thenByTitle() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'title', Sort.asc);
@@ -3207,6 +3405,14 @@ extension CachedTrackQueryWhereDistinct
     });
   }
 
+  QueryBuilder<CachedTrack, CachedTrack, QDistinct> distinctByStreamUrl({
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'streamUrl', caseSensitive: caseSensitive);
+    });
+  }
+
   QueryBuilder<CachedTrack, CachedTrack, QDistinct> distinctByTags() {
     return QueryBuilder.apply(this, (query) {
       return query.addDistinctBy(r'tags');
@@ -3313,6 +3519,12 @@ extension CachedTrackQueryProperty
   QueryBuilder<CachedTrack, String, QQueryOperations> sourceIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'sourceId');
+    });
+  }
+
+  QueryBuilder<CachedTrack, String?, QQueryOperations> streamUrlProperty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'streamUrl');
     });
   }
 

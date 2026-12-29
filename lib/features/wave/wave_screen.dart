@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
 import '../../core/router/app_router.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/theme/app_theme.dart';
-import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
@@ -56,7 +56,12 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
   Widget build(BuildContext context) {
     final feed = ref.watch(waveFeedControllerProvider);
     final feedNotifier = ref.read(waveFeedControllerProvider.notifier);
-    final playerState = ref.watch(playerControllerProvider);
+    final playerSnap = ref.watch(
+      playerControllerProvider.select(
+        (s) => (currentTrackKey: s.currentTrack?.key, isPlaying: s.isPlaying),
+      ),
+    );
+    final netPolicy = ref.watch(networkPolicyControllerProvider);
     final playerNotifier = ref.read(playerControllerProvider.notifier);
 
     return Scaffold(
@@ -290,7 +295,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                                     context,
                                     playlist,
                                   );
-                              if (!confirmed) return;
+                              if (!confirmed || !mounted) return;
                               await feedNotifier.deletePlaylist(playlist);
                             },
                             icon: const Icon(Icons.delete_outline_rounded),
@@ -337,7 +342,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
             context: context,
             feed: feed,
             feedNotifier: feedNotifier,
-            playerState: playerState,
+            currentTrackKey: playerSnap.currentTrackKey,
+            isPlaying: playerSnap.isPlaying,
+            proxyUrl: netPolicy.proxyUrl,
+            dataSaver: netPolicy.dataSaver,
             playerNotifier: playerNotifier,
           ),
 
@@ -351,7 +359,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
     required BuildContext context,
     required WaveFeedState feed,
     required WaveFeedController feedNotifier,
-    required PlayerUiState playerState,
+    required String? currentTrackKey,
+    required bool isPlaying,
+    required String proxyUrl,
+    required bool dataSaver,
     required PlayerController playerNotifier,
   }) {
     if (feed.isSearchActive) {
@@ -383,7 +394,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
         _buildTrackSliver(
           context: context,
           tracks: feed.searchResults,
-          playerState: playerState,
+          currentTrackKey: currentTrackKey,
+          isPlaying: isPlaying,
+          proxyUrl: proxyUrl,
+          dataSaver: dataSaver,
           downloadingKeys: feed.downloadingTrackKeys,
           onTapTrack: (index) => playerNotifier.setQueueAndPlay(
             feed.searchResults,
@@ -432,7 +446,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                 _buildTrackSliver(
                   context: context,
                   tracks: feed.waveTracks,
-                  playerState: playerState,
+                  currentTrackKey: currentTrackKey,
+                  isPlaying: isPlaying,
+                  proxyUrl: proxyUrl,
+                  dataSaver: dataSaver,
                   downloadingKeys: feed.downloadingTrackKeys,
                   onTapTrack: (index) => playerNotifier.setQueueAndPlay(
                     feed.waveTracks,
@@ -492,7 +509,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                 _buildTrackSliver(
                   context: context,
                   tracks: feed.likedTracks,
-                  playerState: playerState,
+                  currentTrackKey: currentTrackKey,
+                  isPlaying: isPlaying,
+                  proxyUrl: proxyUrl,
+                  dataSaver: dataSaver,
                   downloadingKeys: feed.downloadingTrackKeys,
                   onTapTrack: (index) => playerNotifier.setQueueAndPlay(
                     feed.likedTracks,
@@ -506,7 +526,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
         context: context,
         feed: feed,
         feedNotifier: feedNotifier,
-        playerState: playerState,
+        currentTrackKey: currentTrackKey,
+        isPlaying: isPlaying,
+        proxyUrl: proxyUrl,
+        dataSaver: dataSaver,
         playerNotifier: playerNotifier,
       ),
     };
@@ -516,7 +539,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
     required BuildContext context,
     required WaveFeedState feed,
     required WaveFeedController feedNotifier,
-    required PlayerUiState playerState,
+    required String? currentTrackKey,
+    required bool isPlaying,
+    required String proxyUrl,
+    required bool dataSaver,
     required PlayerController playerNotifier,
   }) {
     final tokens = context.tokens;
@@ -550,7 +576,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
         _buildTrackSliver(
           context: context,
           tracks: feed.selectedPlaylist!.tracks,
-          playerState: playerState,
+          currentTrackKey: currentTrackKey,
+          isPlaying: isPlaying,
+          proxyUrl: proxyUrl,
+          dataSaver: dataSaver,
           downloadingKeys: feed.downloadingTrackKeys,
           onTapTrack: (index) => playerNotifier.setQueueAndPlay(
             feed.selectedPlaylist!.tracks,
@@ -605,6 +634,8 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                     coverUrl: pl.coverUrl,
                     isCurrent: false,
                     isPlaying: false,
+                    proxyUrl: proxyUrl,
+                    dataSaver: dataSaver,
                     fallbackIcon: Icons.queue_music_rounded,
                   ),
                   title: Text(
@@ -643,7 +674,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
   Widget _buildTrackSliver({
     required BuildContext context,
     required List<Track> tracks,
-    required PlayerUiState playerState,
+    required String? currentTrackKey,
+    required bool isPlaying,
+    required String proxyUrl,
+    required bool dataSaver,
     required Set<String> downloadingKeys,
     required ValueChanged<int> onTapTrack,
     required ValueChanged<Track> onToggleLike,
@@ -661,8 +695,10 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
             child: _TrackCard(
               key: Key('wave-track-$index'),
               track: track,
-              isCurrent: track.key == playerState.currentTrack?.key,
-              isPlaying: playerState.isPlaying,
+              isCurrent: track.key == currentTrackKey,
+              isPlaying: isPlaying,
+              proxyUrl: proxyUrl,
+              dataSaver: dataSaver,
               isDownloading: downloadingKeys.contains(track.key),
               onTap: () => onTapTrack(index),
               onToggleLike: () => onToggleLike(track),
@@ -686,6 +722,8 @@ class _TrackCard extends StatelessWidget {
     required this.track,
     required this.isCurrent,
     required this.isPlaying,
+    required this.proxyUrl,
+    required this.dataSaver,
     required this.isDownloading,
     required this.onTap,
     required this.onToggleLike,
@@ -697,6 +735,8 @@ class _TrackCard extends StatelessWidget {
   final Track track;
   final bool isCurrent;
   final bool isPlaying;
+  final String proxyUrl;
+  final bool dataSaver;
   final bool isDownloading;
   final VoidCallback onTap;
   final VoidCallback onToggleLike;
@@ -707,7 +747,7 @@ class _TrackCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final isOffline = OfflineCachePolicy.isValidAudioFile(track.localPath);
+    final isOffline = track.localPath != null && track.localPath!.isNotEmpty;
 
     return HoverLiftCard(
       selected: isCurrent,
@@ -720,6 +760,8 @@ class _TrackCard extends StatelessWidget {
           coverUrl: track.coverUrl,
           isCurrent: isCurrent,
           isPlaying: isPlaying,
+          proxyUrl: proxyUrl,
+          dataSaver: dataSaver,
         ),
         title: Text(
           track.title,
@@ -841,12 +883,16 @@ class _TrackCover extends StatelessWidget {
     required this.coverUrl,
     required this.isCurrent,
     required this.isPlaying,
+    required this.proxyUrl,
+    required this.dataSaver,
     this.fallbackIcon = Icons.music_note_rounded,
   });
 
   final String? coverUrl;
   final bool isCurrent;
   final bool isPlaying;
+  final String proxyUrl;
+  final bool dataSaver;
   final IconData fallbackIcon;
 
   @override
@@ -875,10 +921,11 @@ class _TrackCover extends StatelessWidget {
       child: SizedBox(
         width: 42,
         height: 42,
-        child: Image.network(
-          coverUrl!,
-          cacheWidth: optimalCoverCacheWidth(context, 44),
-          filterQuality: FilterQuality.low,
+        child: CachedArtworkImage(
+          url: coverUrl!,
+          logicalSize: 44,
+          proxyUrl: proxyUrl,
+          dataSaver: dataSaver,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         ),
@@ -900,6 +947,7 @@ class _SourceTag extends StatelessWidget {
       'spotify' => const Color(0xFF1ED760),
       'local' => const Color(0xFF64B5F6),
       'custom' => const Color(0xFFB388FF),
+      'radio' => const Color(0xFF06B6D4),
       _ => context.tokens.textSecondary,
     };
 

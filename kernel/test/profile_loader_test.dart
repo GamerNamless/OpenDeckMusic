@@ -6,9 +6,14 @@ import 'package:test/test.dart';
 void main() {
   group('ProfileLoader', () {
     test('parses repository mobile and desktop YAML profiles', () {
-      final mobileYaml = File('../profiles/profile.mobile.yaml').readAsStringSync();
-      final desktopYaml =
-          File('../profiles/profile.desktop.yaml').readAsStringSync();
+      String readProfile(String name) {
+        final direct = File('profiles/$name');
+        if (direct.existsSync()) return direct.readAsStringSync();
+        return File('../profiles/$name').readAsStringSync();
+      }
+
+      final mobileYaml = readProfile('profile.mobile.yaml');
+      final desktopYaml = readProfile('profile.desktop.yaml');
 
       final mobile = ProfileLoader.parseYaml(mobileYaml);
       final desktop = ProfileLoader.parseYaml(desktopYaml);

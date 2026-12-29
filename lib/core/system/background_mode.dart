@@ -138,8 +138,19 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
   void setMinimizeToTrayOnClose(bool enabled) =>
       _update(state.copyWith(minimizeToTrayOnClose: enabled));
 
-  void setShowTrayTrackTooltip(bool enabled) =>
-      _update(state.copyWith(showTrayTrackTooltip: enabled));
+  void setShowTrayTrackTooltip(bool enabled) {
+    _update(state.copyWith(showTrayTrackTooltip: enabled));
+    if (!enabled &&
+        Platform.isWindows &&
+        state.keepRunningInBackground &&
+        state.minimizeToTrayOnClose) {
+      unawaited(
+        _channel
+            .invokeMethod<void>('updateTooltip', 'OpenDeck Music')
+            .catchError((_) {}),
+      );
+    }
+  }
 
   Future<bool> hideToTray() async {
     if (!Platform.isWindows) return false;
@@ -152,7 +163,12 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
   }
 
   Future<void> updateTrayTooltip(String text) async {
-    if (!Platform.isWindows || !state.showTrayTrackTooltip) return;
+    if (!Platform.isWindows ||
+        !state.showTrayTrackTooltip ||
+        !state.keepRunningInBackground ||
+        !state.minimizeToTrayOnClose) {
+      return;
+    }
     try {
       await _channel.invokeMethod<void>('updateTooltip', text);
     } catch (_) {}

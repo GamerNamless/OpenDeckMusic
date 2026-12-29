@@ -1,4 +1,5 @@
 import 'context.dart';
+import 'effect.dart';
 import 'profile_loader.dart';
 
 /// Base contract for every modular OpenDeck Music plugin.
@@ -99,6 +100,7 @@ class PluginManager {
   final AppContext rootContext;
   final Map<String, _MountedPluginEntry> _mounted =
       <String, _MountedPluginEntry>{};
+  final Set<String> _mounting = <String>{};
   final List<String> _mountOrder = <String>[];
 
   /// Mounted plugin IDs in mount order.
@@ -120,7 +122,7 @@ class PluginManager {
     Map<String, Object?> config = const <String, Object?>{},
   }) async {
     final id = plugin.id;
-    if (_mounted.containsKey(id)) {
+    if (_mounted.containsKey(id) || !_mounting.add(id)) {
       throw PluginAlreadyMountedException(id);
     }
 
@@ -128,10 +130,12 @@ class PluginManager {
     try {
       await plugin.apply(pluginCtx);
     } catch (_) {
+      _mounting.remove(id);
       await pluginCtx.dispose();
       rethrow;
     }
 
+    _mounting.remove(id);
     _mounted[id] = _MountedPluginEntry(
       plugin: plugin,
       context: pluginCtx,
@@ -157,8 +161,11 @@ class PluginManager {
       pluginError = error;
       pluginStack = stackTrace;
     } finally {
-      await entry.context.dispose();
-      rootContext.emit('kernel:plugin:unmounted', pluginId);
+      try {
+        await entry.context.dispose();
+      } finally {
+        rootContext.emit('kernel:plugin:unmounted', pluginId);
+      }
     }
 
     if (pluginError != null) {
@@ -203,7 +210,11 @@ class PluginManager {
       }
     } catch (_) {
       for (var i = newlyMounted.length - 1; i >= 0; i--) {
-        await unmount(newlyMounted[i]);
+        try {
+          await unmount(newlyMounted[i]);
+        } catch (_) {
+          // Continue rolling back remaining plugins and preserve original error.
+        }
       }
       rethrow;
     }
@@ -220,9 +231,21 @@ class PluginManager {
   /// [rootContext].
   Future<void> disposeAll() async {
     final ids = List<String>.of(_mountOrder.reversed);
+    final errors = <Object>[];
     for (final id in ids) {
-      await unmount(id);
+      try {
+        await unmount(id);
+      } catch (error) {
+        errors.add(error);
+      }
     }
-    await rootContext.dispose();
+    try {
+      await rootContext.dispose();
+    } catch (error) {
+      errors.add(error);
+    }
+    if (errors.isNotEmpty) {
+      throw EffectDisposalException(List<Object>.unmodifiable(errors));
+    }
   }
 }

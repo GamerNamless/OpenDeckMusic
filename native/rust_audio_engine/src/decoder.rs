@@ -45,25 +45,30 @@ pub fn decode_file_mono(path: &Path, max_seconds: Option<f32>) -> Result<Decoded
         .ok_or_else(|| "No supported audio track found".to_string())?;
 
     let track_id = track.id;
-    let sample_rate = track
+    let mut sample_rate = track
         .codec_params
         .sample_rate
         .ok_or_else(|| "Missing sample rate metadata".to_string())?;
-    let channels = track
-        .codec_params
-        .channels
-        .map(|c| c.count())
-        .unwrap_or(1)
-        .max(1);
+    if !(8_000..=384_000).contains(&sample_rate) {
+        return Err(format!("Invalid sample rate: {sample_rate}"));
+    }
 
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| format!("Failed to create audio decoder: {e}"))?;
 
-    let max_samples = max_seconds.map(|secs| (sample_rate as f32 * secs) as usize);
-    let mut mono = Vec::with_capacity(
-        max_samples.unwrap_or(sample_rate as usize * 10).min(sample_rate as usize * 90),
-    );
+    let max_samples = max_seconds.map(|secs| {
+        let clamped_secs = if secs.is_finite() && secs > 0.0 {
+            secs.min(600.0)
+        } else {
+            60.0
+        };
+        ((sample_rate as f64) * (clamped_secs as f64)).min((48_000 * 600) as f64) as usize
+    });
+    let initial_cap = max_samples
+        .unwrap_or_else(|| (sample_rate as usize).saturating_mul(10))
+        .min(48_000usize.saturating_mul(60));
+    let mut mono = Vec::with_capacity(initial_cap);
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
     loop {
@@ -92,10 +97,17 @@ pub fn decode_file_mono(path: &Path, max_seconds: Option<f32>) -> Result<Decoded
         };
 
         let spec = *decoded.spec();
-        let ch_count = spec.channels.count().max(channels);
+        if (8_000..=384_000).contains(&spec.rate) {
+            sample_rate = spec.rate;
+        }
+        let ch_count = spec.channels.count();
+        if ch_count == 0 {
+            continue;
+        }
         let frames = decoded.frames();
+        let needed = frames.saturating_mul(ch_count);
         let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-        if buf.capacity() < frames * ch_count {
+        if buf.capacity() < needed {
             *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
         }
         buf.copy_interleaved_ref(decoded);
@@ -158,14 +170,12 @@ pub fn decode_file_window_at(
 
     let track_id = track.id;
     let codec_params = track.codec_params.clone();
-    let sample_rate = codec_params
+    let mut sample_rate = codec_params
         .sample_rate
         .ok_or_else(|| "Missing sample rate metadata".to_string())?;
-    let channels = codec_params
-        .channels
-        .map(|c| c.count())
-        .unwrap_or(1)
-        .max(1);
+    if !(8_000..=384_000).contains(&sample_rate) {
+        return Err(format!("Invalid sample rate: {sample_rate}"));
+    }
 
     if position_ms > 0 {
         let secs = position_ms / 1000;
@@ -183,10 +193,11 @@ pub fn decode_file_window_at(
         .make(&codec_params, &DecoderOptions::default())
         .map_err(|e| format!("Failed to create audio decoder: {e}"))?;
 
-    let mut mono = Vec::with_capacity(window_samples);
+    let capped_window = window_samples.min(48_000 * 10);
+    let mut mono = Vec::with_capacity(capped_window);
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
-    while mono.len() < window_samples {
+    while mono.len() < capped_window {
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             Err(SymphoniaError::IoError(err))
@@ -212,10 +223,17 @@ pub fn decode_file_window_at(
         };
 
         let spec = *decoded.spec();
-        let ch_count = spec.channels.count().max(channels);
+        if (8_000..=384_000).contains(&spec.rate) {
+            sample_rate = spec.rate;
+        }
+        let ch_count = spec.channels.count();
+        if ch_count == 0 {
+            continue;
+        }
         let frames = decoded.frames();
+        let needed = frames.saturating_mul(ch_count);
         let buf = sample_buf.get_or_insert_with(|| SampleBuffer::<f32>::new(decoded.capacity() as u64, spec));
-        if buf.capacity() < frames * ch_count {
+        if buf.capacity() < needed {
             *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
         }
         buf.copy_interleaved_ref(decoded);
@@ -232,8 +250,8 @@ pub fn decode_file_window_at(
         }
     }
 
-    if mono.len() > window_samples {
-        mono.truncate(window_samples);
+    if mono.len() > capped_window {
+        mono.truncate(capped_window);
     }
 
     Ok(DecodedAudio {

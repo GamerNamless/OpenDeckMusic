@@ -132,15 +132,19 @@ class PlayerUiState {
 /// from `dsp:visualizer` (`VisualizerDspService`).
 class PlayerController extends Notifier<PlayerUiState> {
   static const int _fftBands = 32;
+  static const Duration _prefetchTtl = Duration(minutes: 8);
 
   StreamSubscription<PlayerSnapshot>? _playerSub;
   PlayerService? _boundPlayer;
   Timer? _sleepTimer;
   int _playRequestId = 0;
   int _handledCompletedRequestId = -1;
+  int _statsRecordedRequestId = -1;
+  int _statsLastReportedSec = 0;
   bool _awaitingNewTrackPlayback = false;
   String? _prefetchedTrackKey;
   PlaybackSource? _prefetchedSource;
+  DateTime? _prefetchedAt;
   String? _prefetchInFlightKey;
   final List<int> _backHistory = <int>[];
   final List<int> _forwardHistory = <int>[];
@@ -286,6 +290,7 @@ class PlayerController extends Notifier<PlayerUiState> {
     var restored = false;
     try {
       final saved = await store.load();
+      if (!ref.mounted) return;
       // Do not overwrite a queue the user has already started building while
       // the small session file was being read.
       if (saved != null && saved.queue.isNotEmpty && state.queue.isEmpty) {
@@ -319,11 +324,22 @@ class PlayerController extends Notifier<PlayerUiState> {
     } finally {
       _applyingRestoredSession = false;
       _sessionPersistenceEnabled = true;
-      if (!restored && state.queue.isNotEmpty) _persistSession(state);
+      if (ref.mounted && !restored && state.queue.isNotEmpty) {
+        _persistSession(state);
+      }
     }
   }
 
   void _handlePlayerSnapshot(PlayerSnapshot snapshot) {
+    if (!ref.mounted) return;
+    // Ignore stale snapshots emitted for the previous track while transitioning.
+    if (_awaitingNewTrackPlayback &&
+        snapshot.currentTrack != null &&
+        state.currentTrack != null &&
+        snapshot.currentTrack!.key != state.currentTrack!.key) {
+      return;
+    }
+
     final previousStatus = state.status;
     final previousError = state.errorMessage;
     final resolvedDuration = snapshot.duration > Duration.zero
@@ -350,7 +366,8 @@ class PlayerController extends Notifier<PlayerUiState> {
 
     _pushToStreamerOverlay();
 
-    // Record local listening stats once user listens >= 15s (or >= 50% of short tracks).
+    // Record local listening stats once user listens >= 15s (or >= 50% of short
+    // tracks), then accumulate delta seconds without double-counting plays.
     final activeTrack = state.currentTrack;
     if (activeTrack != null && state.isPlaying) {
       final posSec = snapshot.position.inSeconds;
@@ -363,9 +380,25 @@ class PlayerController extends Notifier<PlayerUiState> {
             ?.context
             .tryGet<ListeningStatsService>(ListeningStatsService.serviceName);
         if (statsService != null) {
-          unawaited(
-            statsService.recordPlay(activeTrack, listenedSeconds: posSec),
-          );
+          if (_statsRecordedRequestId != _playRequestId) {
+            _statsRecordedRequestId = _playRequestId;
+            _statsLastReportedSec = posSec;
+            unawaited(
+              statsService.recordPlay(
+                activeTrack,
+                listenedSeconds: posSec,
+                playSessionId: _playRequestId,
+              ),
+            );
+          } else if (posSec > _statsLastReportedSec) {
+            final delta = posSec - _statsLastReportedSec;
+            _statsLastReportedSec = posSec;
+            if (delta <= 15) {
+              unawaited(statsService.addListeningSeconds(delta));
+            }
+          } else if (posSec < _statsLastReportedSec) {
+            _statsLastReportedSec = posSec;
+          }
         }
       }
       // Prefetch the next track when >= 70% done or <= 20s remain.
@@ -472,11 +505,18 @@ class PlayerController extends Notifier<PlayerUiState> {
     return runtime.context;
   }
 
+  void _clearPrefetch() {
+    _prefetchedTrackKey = null;
+    _prefetchedSource = null;
+    _prefetchedAt = null;
+  }
+
   /// Loads a fresh round-robin queue from all authenticated [MusicSource] plugins.
   Future<void> loadInfiniteMix({int count = 100, bool autoPlay = false}) async {
     state = state.copyWith(isLoadingQueue: true, clearError: true);
     try {
       final ctx = await _ensureContext();
+      if (!ref.mounted) return;
       if (ctx == null) {
         state = state.copyWith(isLoadingQueue: false);
         return;
@@ -487,6 +527,7 @@ class PlayerController extends Notifier<PlayerUiState> {
           .infiniteMix(
             maxTracks: count,
             onSourceError: (sourceId, error, stack) {
+              if (!ref.mounted) return;
               ref
                   .read(appLogHubProvider)
                   .error(
@@ -499,6 +540,7 @@ class PlayerController extends Notifier<PlayerUiState> {
             },
           )
           .toList();
+      if (!ref.mounted) return;
       if (tracks.isEmpty) {
         final detail = sourceErrors.isNotEmpty
             ? 'Источники вернули ошибку: ${sourceErrors.join(' | ')}'
@@ -519,6 +561,7 @@ class PlayerController extends Notifier<PlayerUiState> {
           : (preservedIndex >= 0 ? preservedIndex : 0);
       _backHistory.clear();
       _forwardHistory.clear();
+      _clearPrefetch();
       state = state.copyWith(
         queue: List<Track>.unmodifiable(tracks),
         currentIndex: nextIndex.clamp(0, tracks.length - 1),
@@ -529,6 +572,7 @@ class PlayerController extends Notifier<PlayerUiState> {
         await playAt(0);
       }
     } catch (error, stack) {
+      if (!ref.mounted) return;
       ref
           .read(appLogHubProvider)
           .error(
@@ -549,6 +593,7 @@ class PlayerController extends Notifier<PlayerUiState> {
     if (tracks.isEmpty) return;
     _backHistory.clear();
     _forwardHistory.clear();
+    _clearPrefetch();
     final clampedIndex = startIndex.clamp(0, tracks.length - 1);
     state = state.copyWith(
       queue: List<Track>.unmodifiable(tracks),
@@ -593,6 +638,7 @@ class PlayerController extends Notifier<PlayerUiState> {
       _forwardHistory[i] = remapIndex(_forwardHistory[i]);
     }
 
+    _clearPrefetch();
     state = state.copyWith(
       queue: List<Track>.unmodifiable(updated),
       currentIndex: state.currentIndex >= 0
@@ -605,16 +651,23 @@ class PlayerController extends Notifier<PlayerUiState> {
   /// [currentIndex] consistent.
   void removeFromQueue(int index) {
     if (index < 0 || index >= state.queue.length) return;
+    final removedActive = state.currentIndex == index;
+    final wasPlayingOrBuffering = state.isPlaying || state.isBuffering;
     final updated = List<Track>.from(state.queue)..removeAt(index);
+    _clearPrefetch();
     if (updated.isEmpty) {
       _backHistory.clear();
       _forwardHistory.clear();
+      unawaited(_boundPlayer?.stop());
       state = state.copyWith(
         queue: const <Track>[],
         currentIndex: -1,
+        status: PlaybackStatus.idle,
         position: Duration.zero,
         duration: Duration.zero,
+        clearError: true,
       );
+      _pushToStreamerOverlay(force: true);
       return;
     }
 
@@ -636,14 +689,31 @@ class PlayerController extends Notifier<PlayerUiState> {
     state = state.copyWith(
       queue: List<Track>.unmodifiable(updated),
       currentIndex: nextCurrent,
+      status: removedActive && !wasPlayingOrBuffering
+          ? PlaybackStatus.idle
+          : state.status,
+      position: removedActive ? Duration.zero : state.position,
+      duration: removedActive && nextCurrent >= 0
+          ? Duration(milliseconds: updated[nextCurrent].durationMs ?? 0)
+          : state.duration,
     );
+    if (removedActive) {
+      if (wasPlayingOrBuffering && nextCurrent >= 0) {
+        unawaited(playAt(nextCurrent, recordHistory: false));
+      } else {
+        unawaited(_boundPlayer?.stop());
+        _pushToStreamerOverlay(force: true);
+      }
+    }
   }
 
   /// Stops playback and clears all queued tracks.
   Future<void> clearQueue() async {
     _backHistory.clear();
     _forwardHistory.clear();
+    _clearPrefetch();
     await _boundPlayer?.stop();
+    if (!ref.mounted) return;
     state = state.copyWith(
       queue: const <Track>[],
       currentIndex: -1,
@@ -652,6 +722,7 @@ class PlayerController extends Notifier<PlayerUiState> {
       duration: Duration.zero,
       clearError: true,
     );
+    _pushToStreamerOverlay(force: true);
   }
 
   Future<void> playAt(int index, {bool recordHistory = true}) async {
@@ -663,11 +734,14 @@ class PlayerController extends Notifier<PlayerUiState> {
       if (_backHistory.length > 64) _backHistory.removeAt(0);
       _forwardHistory.clear();
     }
+    final wasPlaying = state.isPlaying;
     final reqId = ++_playRequestId;
+    _statsRecordedRequestId = -1;
+    _statsLastReportedSec = 0;
     _awaitingNewTrackPlayback = true;
 
     final ctx = await _ensureContext();
-    if (reqId != _playRequestId) return;
+    if (!ref.mounted || reqId != _playRequestId) return;
 
     final player = _boundPlayer;
     if (ctx == null || player == null) {
@@ -695,7 +769,7 @@ class PlayerController extends Notifier<PlayerUiState> {
 
     try {
       final playbackSource = await _resolveTrackSource(ctx, track);
-      if (reqId != _playRequestId) return;
+      if (!ref.mounted || reqId != _playRequestId) return;
 
       if (playbackSource is UnavailablePlaybackSource) {
         logHub.error(
@@ -714,37 +788,42 @@ class PlayerController extends Notifier<PlayerUiState> {
         );
       }
 
-      final targetVol = state.isMuted ? 0.0 : state.volume;
+      double liveTargetVol() => state.isMuted ? 0.0 : state.volume;
       final eqService = ctx.tryGet<EqualizerService>(EqualizerService.serviceName);
       final crossfadeSec = eqService?.state.value.crossfadeSeconds ?? 0;
-      if (crossfadeSec > 0 && state.isPlaying && targetVol > 0.05) {
-        final steps = 4;
+      final shouldCrossfade = crossfadeSec > 0 && liveTargetVol() > 0.05;
+      if (shouldCrossfade && wasPlaying) {
+        const steps = 4;
         final stepMs = (crossfadeSec * 120).clamp(40, 220);
         for (var i = steps - 1; i >= 1; i--) {
-          await player.setVolume(targetVol * (i / steps));
+          await player.setVolume(liveTargetVol() * (i / steps));
           await Future<void>.delayed(Duration(milliseconds: stepMs));
-          if (reqId != _playRequestId) return;
+          if (!ref.mounted || reqId != _playRequestId) return;
         }
       }
-      await player.setVolume(crossfadeSec > 0 ? 0.05 : targetVol);
+      final startVol = (crossfadeSec > 0 && liveTargetVol() > 0.05)
+          ? 0.05
+          : liveTargetVol();
+      await player.setVolume(startVol);
       await player.setSpeed(state.speed);
       if (eqService != null) {
         await eqService.applyToPlayer();
       }
-      if (reqId != _playRequestId) return;
+      if (!ref.mounted || reqId != _playRequestId) return;
 
       await player.playTrack(track, playbackSource);
-      if (crossfadeSec > 0 && targetVol > 0.05 && reqId == _playRequestId) {
-        final steps = 4;
+      if (!ref.mounted || reqId != _playRequestId) return;
+      if (crossfadeSec > 0 && liveTargetVol() > 0.05) {
+        const steps = 4;
         final stepMs = (crossfadeSec * 120).clamp(40, 220);
         for (var i = 1; i <= steps; i++) {
           await Future<void>.delayed(Duration(milliseconds: stepMs));
-          if (reqId != _playRequestId) return;
-          await player.setVolume(targetVol * (i / steps));
+          if (!ref.mounted || reqId != _playRequestId) return;
+          await player.setVolume(liveTargetVol() * (i / steps));
         }
       }
     } catch (error, stack) {
-      if (reqId != _playRequestId) return;
+      if (!ref.mounted || reqId != _playRequestId) return;
       logHub.error(
         'Player',
         'Ошибка запуска "${track.title}"',
@@ -793,12 +872,14 @@ class PlayerController extends Notifier<PlayerUiState> {
           );
     }
 
-    // 1.5 Reuse prefetched PlaybackSource for instant next-track switch.
+    // 1.5 Reuse prefetched PlaybackSource if still fresh (signed CDN URLs expire).
     if (_prefetchedTrackKey == track.key && _prefetchedSource != null) {
+      final fresh =
+          _prefetchedAt != null &&
+          DateTime.now().difference(_prefetchedAt!) < _prefetchTtl;
       final cached = _prefetchedSource!;
-      _prefetchedTrackKey = null;
-      _prefetchedSource = null;
-      return cached;
+      _clearPrefetch();
+      if (fresh) return cached;
     }
 
     // 2. Determine primary playback source (pre-attached or resolved by plugin).
@@ -850,9 +931,11 @@ class PlayerController extends Notifier<PlayerUiState> {
     unawaited(
       _resolveTrackSource(ctx, nextTrack)
           .then((resolved) {
+            if (!ref.mounted) return;
             if (resolved is DirectStreamSource || resolved is LocalFileSource) {
               _prefetchedTrackKey = nextTrack.key;
               _prefetchedSource = resolved;
+              _prefetchedAt = DateTime.now();
             }
           })
           .catchError((Object _) {})
@@ -950,7 +1033,7 @@ class PlayerController extends Notifier<PlayerUiState> {
     final active = _boundPlayer;
     if (active == null) return;
 
-    if (state.isPlaying) {
+    if (state.isPlaying || state.isBuffering) {
       await active.pause();
     } else if (state.status == PlaybackStatus.paused) {
       await active.resume();
@@ -1044,6 +1127,7 @@ class PlayerController extends Notifier<PlayerUiState> {
     }
     state = state.copyWith(volume: clamped, isMuted: clamped == 0.0);
     await _boundPlayer?.setVolume(clamped);
+    if (ref.mounted) _pushToStreamerOverlay(force: true);
   }
 
   Future<void> toggleMute() async {
@@ -1054,6 +1138,7 @@ class PlayerController extends Notifier<PlayerUiState> {
       _lastNonZeroVolume = state.volume;
       state = state.copyWith(volume: 0.0, isMuted: true);
       await _boundPlayer?.setVolume(0.0);
+      if (ref.mounted) _pushToStreamerOverlay(force: true);
     }
   }
 
@@ -1148,12 +1233,14 @@ class PlayerController extends Notifier<PlayerUiState> {
     state = state.copyWith(isDownloadingCurrent: true, clearError: true);
     try {
       final ctx = await _ensureContext();
+      if (!ref.mounted) return;
       if (ctx == null) {
         state = state.copyWith(isDownloadingCurrent: false);
         return;
       }
       final isar = await ref.read(isarServiceProvider.future);
       final cacheDir = await ref.read(cacheDirectoryProvider.future);
+      if (!ref.mounted) return;
       final useCase = DownloadTrackUseCase(
         context: ctx,
         isarService: isar,
@@ -1161,9 +1248,10 @@ class PlayerController extends Notifier<PlayerUiState> {
       );
 
       final cached = await useCase.execute(track);
+      if (!ref.mounted) return;
       final updatedQueue = [
         for (var i = 0; i < state.queue.length; i++)
-          if (i == state.currentIndex) cached else state.queue[i],
+          if (state.queue[i].key == track.key) cached else state.queue[i],
       ];
       state = state.copyWith(
         queue: List<Track>.unmodifiable(updatedQueue),
@@ -1171,6 +1259,7 @@ class PlayerController extends Notifier<PlayerUiState> {
         clearError: true,
       );
     } catch (error, stack) {
+      if (!ref.mounted) return;
       ref
           .read(appLogHubProvider)
           .error(

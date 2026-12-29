@@ -77,6 +77,12 @@ class EffectScope {
   /// Creates a nested child [EffectScope] that disposes in LIFO order with this
   /// parent scope, and detaches itself cleanly if disposed independently first.
   EffectScope createChild({String? debugName}) {
+    if (_disposed) {
+      final child = EffectScope(debugName: debugName);
+      unawaited(child.dispose());
+      return child;
+    }
+
     late final _DisposerEntry entry;
     late final EffectScope child;
 
@@ -84,13 +90,9 @@ class EffectScope {
       debugName: debugName,
       onDetach: () {
         entry.cancelled = true;
+        _disposers.remove(entry);
       },
     );
-
-    if (_disposed) {
-      unawaited(child.dispose());
-      return child;
-    }
 
     entry = _DisposerEntry(child.dispose);
     _disposers.add(entry);

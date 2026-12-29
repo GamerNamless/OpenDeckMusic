@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:opendeck_kernel/kernel.dart';
@@ -79,12 +80,26 @@ class ZipExporterService implements ExporterService {
         .toIso8601String()
         .replaceAll(':', '-')
         .replaceAll('.', '-');
-    final name = fileName ?? 'music_backup_$stamp.zip';
+    final defaultName = 'music_backup_$stamp.zip';
+    final name = fileName == null ? defaultName : _safeBasename(fileName);
+    if (name == null ||
+        (fileName != null &&
+            (fileName.contains('/') ||
+                fileName.contains('\\') ||
+                fileName.contains('..') ||
+                fileName.contains(':')))) {
+      throw FormatException(
+        'Некорректное имя файла резервной копии: $fileName',
+      );
+    }
     final sep = Platform.pathSeparator;
     final outFile = File('${outputDir.path}$sep$name');
     await outFile.writeAsBytes(zipBytes, flush: true);
     return outFile;
   }
+
+  /// Cap total uncompressed archive bytes to mitigate zip-bomb archives.
+  static const int _maxTotalUncompressedBytes = 2 * 1024 * 1024 * 1024; // 2 GiB
 
   @override
   Future<ImportedLibraryBundle> importZip({
@@ -96,9 +111,43 @@ class ZipExporterService implements ExporterService {
     }
 
     final bytes = await zipFile.readAsBytes();
-    final archive = await Isolate.run(
-      () => ZipDecoder().decodeBytes(bytes, verify: true),
+    // Perform decompression, Zip-Slip/symlink/size validation, and JSON parsing
+    // completely inside the worker isolate BEFORE writing anything to disk.
+    final parsed = await Isolate.run(() => _decodeAndValidateZip(bytes));
+
+    final restoredFiles = <File>[];
+    if (parsed.cacheFiles.isNotEmpty) {
+      await targetCacheDir.create(recursive: true);
+      final sep = Platform.pathSeparator;
+      for (final entry in parsed.cacheFiles.entries) {
+        final target = File('${targetCacheDir.path}$sep${entry.key}');
+        await target.writeAsBytes(entry.value, flush: true);
+        restoredFiles.add(target);
+      }
+    }
+
+    return ImportedLibraryBundle(
+      manifest: parsed.manifest,
+      tracks: parsed.tracks,
+      playlists: parsed.playlists,
+      likes: parsed.likes,
+      restoredAudioFiles: List<File>.unmodifiable(restoredFiles),
+      encryptedTokensEnvelope: parsed.encryptedTokens,
+      settings: parsed.settings,
     );
+  }
+
+  static ({
+    Map<String, dynamic> manifest,
+    List<Map<String, dynamic>> tracks,
+    List<Map<String, dynamic>> playlists,
+    List<Map<String, dynamic>> likes,
+    Map<String, dynamic>? encryptedTokens,
+    Map<String, dynamic>? settings,
+    Map<String, Uint8List> cacheFiles,
+  })
+  _decodeAndValidateZip(Uint8List bytes) {
+    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
 
     Map<String, dynamic>? manifest;
     List<Map<String, dynamic>> tracks = const [];
@@ -106,38 +155,64 @@ class ZipExporterService implements ExporterService {
     List<Map<String, dynamic>> likes = const [];
     Map<String, dynamic>? encryptedTokens;
     Map<String, dynamic>? settingsMap;
-    final restoredFiles = <File>[];
-
-    await targetCacheDir.create(recursive: true);
-    final sep = Platform.pathSeparator;
+    final cacheFiles = <String, Uint8List>{};
+    var totalUncompressed = 0;
 
     for (final entry in archive.files) {
+      if (entry.isSymbolicLink) {
+        throw FormatException(
+          'Отклонена символическая ссылка внутри ZIP-архива: ${entry.name}',
+        );
+      }
       if (!entry.isFile) continue;
       final normalized = entry.name.replaceAll('\\', '/');
+      final segments = normalized.split('/');
 
-      // Block Zip-Slip path traversal attempts unconditionally.
-      if (normalized.contains('..') ||
-          normalized.startsWith('/') ||
-          normalized.contains(':')) {
+      // Block Zip-Slip path traversal, drive prefixes, and control chars.
+      if (normalized.startsWith('/') ||
+          normalized.contains(':') ||
+          _hasControlChars(normalized) ||
+          segments.any((s) => s == '..')) {
         throw FormatException(
           'Отклонён небезопасный путь внутри ZIP-архива: ${entry.name}',
         );
       }
 
+      if (entry.size < 0 ||
+          totalUncompressed + entry.size > _maxTotalUncompressedBytes) {
+        throw const FormatException(
+          'Архив превышает допустимый распакованный размер (2 ГБ).',
+        );
+      }
+
+      final contentBytes = entry.content;
+      totalUncompressed += contentBytes.length;
+      if (totalUncompressed > _maxTotalUncompressedBytes) {
+        throw const FormatException(
+          'Архив превышает допустимый распакованный размер (2 ГБ).',
+        );
+      }
+
       if (normalized == 'manifest.json') {
-        final decoded = jsonDecode(utf8.decode(entry.content as List<int>));
+        final decoded = jsonDecode(
+          utf8.decode(contentBytes, allowMalformed: true),
+        );
         if (decoded is Map<String, dynamic>) manifest = decoded;
       } else if (normalized == 'tracks.json') {
-        tracks = _decodeJsonMapList(entry.content as List<int>);
+        tracks = _decodeJsonMapList(contentBytes);
       } else if (normalized == 'playlists.json') {
-        playlists = _decodeJsonMapList(entry.content as List<int>);
+        playlists = _decodeJsonMapList(contentBytes);
       } else if (normalized == 'likes.json') {
-        likes = _decodeJsonMapList(entry.content as List<int>);
+        likes = _decodeJsonMapList(contentBytes);
       } else if (normalized == 'tokens.enc.json') {
-        final decoded = jsonDecode(utf8.decode(entry.content as List<int>));
+        final decoded = jsonDecode(
+          utf8.decode(contentBytes, allowMalformed: true),
+        );
         if (decoded is Map<String, dynamic>) encryptedTokens = decoded;
       } else if (normalized == 'settings.json') {
-        final decoded = jsonDecode(utf8.decode(entry.content as List<int>));
+        final decoded = jsonDecode(
+          utf8.decode(contentBytes, allowMalformed: true),
+        );
         if (decoded is Map<String, dynamic>) settingsMap = decoded;
       } else if (normalized.startsWith('cache/')) {
         final relative = normalized.substring('cache/'.length);
@@ -148,10 +223,12 @@ class ZipExporterService implements ExporterService {
           );
         }
         final safeBase = _safeBasename(relative);
-        if (safeBase == null) continue;
-        final target = File('${targetCacheDir.path}$sep$safeBase');
-        await target.writeAsBytes(entry.content as List<int>, flush: true);
-        restoredFiles.add(target);
+        if (safeBase == null) {
+          throw FormatException(
+            'Недопустимое имя аудиофайла в cache/: ${entry.name}',
+          );
+        }
+        cacheFiles[safeBase] = contentBytes;
       }
     }
 
@@ -161,14 +238,14 @@ class ZipExporterService implements ExporterService {
       );
     }
 
-    return ImportedLibraryBundle(
+    return (
       manifest: manifest,
       tracks: tracks,
       playlists: playlists,
       likes: likes,
-      restoredAudioFiles: List<File>.unmodifiable(restoredFiles),
-      encryptedTokensEnvelope: encryptedTokens,
+      encryptedTokens: encryptedTokens,
       settings: settingsMap,
+      cacheFiles: cacheFiles,
     );
   }
 
@@ -178,15 +255,32 @@ class ZipExporterService implements ExporterService {
   }
 
   static List<Map<String, dynamic>> _decodeJsonMapList(List<int> bytes) {
-    final decoded = jsonDecode(utf8.decode(bytes));
+    final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
     if (decoded is! List) return const [];
     return decoded.whereType<Map<String, dynamic>>().toList();
   }
 
+  static bool _hasControlChars(String value) {
+    for (final code in value.codeUnits) {
+      if (code <= 0x1F || code == 0x7F) return true;
+    }
+    return false;
+  }
+
+  static final RegExp _windowsReservedNameRe = RegExp(
+    r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)',
+    caseSensitive: false,
+  );
+
   static String? _safeBasename(String raw) {
     final normalized = raw.replaceAll('\\', '/');
     final base = normalized.split('/').last.trim();
-    if (base.isEmpty || base == '.' || base == '..' || base.contains('..')) {
+    if (base.isEmpty ||
+        base == '.' ||
+        base == '..' ||
+        base.contains(':') ||
+        _hasControlChars(base) ||
+        _windowsReservedNameRe.hasMatch(base)) {
       return null;
     }
     return base;

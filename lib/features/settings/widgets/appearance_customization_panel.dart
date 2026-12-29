@@ -43,7 +43,7 @@ class _AppearanceCustomizationPanelState
       context: context,
       builder: (_) => const _StyleNameDialog(),
     );
-    if (name == null || name.trim().isEmpty) return;
+    if (name == null || name.trim().isEmpty || !mounted) return;
     ref.read(savedStylesProvider.notifier).saveStyle(name, current);
     ref.read(appLogHubProvider).info('Theme', 'Сохранён стиль: $name');
     if (_stylesScrollCtrl.hasClients) {
@@ -90,14 +90,18 @@ class _AppearanceCustomizationPanelState
       context: context,
       builder: (_) => const _ImportStyleDialog(),
     );
-    if (raw == null || raw.trim().isEmpty) return;
+    if (raw == null || raw.trim().isEmpty || !mounted) return;
 
     var payload = raw.trim();
-    if (!payload.startsWith('{') && File(payload).existsSync()) {
+    if (!payload.startsWith('{')) {
       try {
-        payload = File(payload).readAsStringSync();
+        final file = File(payload);
+        if (await file.exists()) {
+          payload = await file.readAsString();
+        }
       } catch (_) {}
     }
+    if (!mounted) return;
 
     final ok = ref.read(appearanceProvider.notifier).importStyleJson(payload);
     if (mounted) {
@@ -552,26 +556,26 @@ class _AppearanceCustomizationPanelState
                   valueText: '${(appearance.uiScaleFactor * 100).round()}%',
                   value: appearance.uiScaleFactor,
                   min: 0.80,
-                  max: 1.18,
-                  divisions: 19,
+                  max: 1.20,
+                  divisions: 20,
                   onChanged: notifier.setUiScaleFactor,
                 ),
                 _LabeledSlider(
                   label: 'Скругление карточек',
                   valueText: '${appearance.cardRadius.round()} px',
                   value: appearance.cardRadius,
-                  min: 4,
-                  max: 24,
-                  divisions: 20,
+                  min: 0,
+                  max: 28,
+                  divisions: 28,
                   onChanged: notifier.setCardRadius,
                 ),
                 _LabeledSlider(
                   label: 'Скругление кнопок и чипов',
                   valueText: '${appearance.buttonRadius.round()} px',
                   value: appearance.buttonRadius,
-                  min: 4,
+                  min: 0,
                   max: 24,
-                  divisions: 20,
+                  divisions: 24,
                   onChanged: notifier.setButtonRadius,
                 ),
                 _LabeledSlider(
@@ -588,8 +592,8 @@ class _AppearanceCustomizationPanelState
                   valueText: '${appearance.sidebarWidth.round()} px',
                   value: appearance.sidebarWidth,
                   min: 148,
-                  max: 236,
-                  divisions: 22,
+                  max: 244,
+                  divisions: 24,
                   onChanged: notifier.setSidebarWidth,
                 ),
                 _LabeledSlider(
@@ -597,8 +601,8 @@ class _AppearanceCustomizationPanelState
                   valueText: '${(appearance.glowIntensity * 100).round()}%',
                   value: appearance.glowIntensity,
                   min: 0.0,
-                  max: 1.6,
-                  divisions: 16,
+                  max: 1.8,
+                  divisions: 18,
                   onChanged: notifier.setGlowIntensity,
                 ),
               ],

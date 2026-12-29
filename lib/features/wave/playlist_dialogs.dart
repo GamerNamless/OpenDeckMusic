@@ -243,8 +243,9 @@ Future<void> showAddToPlaylistSheet(
             subtitle: const Text('И сразу добавить этот трек'),
             onTap: () async {
               Navigator.of(sheetCtx).pop();
+              if (!context.mounted) return;
               final created = await showCreatePlaylistDialog(context, ref);
-              if (created != null) {
+              if (created != null && context.mounted) {
                 await ref
                     .read(waveFeedControllerProvider.notifier)
                     .addTrackToPlaylist(created, track);

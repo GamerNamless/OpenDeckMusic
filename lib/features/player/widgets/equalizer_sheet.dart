@@ -131,11 +131,15 @@ class EqualizerPanel extends ConsumerWidget {
         const SizedBox(height: 4),
         Row(
           children: [
-            Text(
-              'Плавный кроссфейд между треками',
-              style: Theme.of(context).textTheme.bodySmall,
+            Expanded(
+              child: Text(
+                'Плавный кроссфейд между треками',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text(
               eq.crossfadeSeconds == 0 ? 'Выкл' : '${eq.crossfadeSeconds} сек',
               style: TextStyle(
@@ -157,8 +161,15 @@ class EqualizerPanel extends ConsumerWidget {
         const SizedBox(height: 6),
         Row(
           children: [
-            Text('Предусиление', style: Theme.of(context).textTheme.bodySmall),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                'Предусиление',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(width: 8),
             Text(
               '${eq.preampDb >= 0 ? '+' : ''}${eq.preampDb.toStringAsFixed(1)} дБ',
               style: TextStyle(

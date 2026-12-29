@@ -95,8 +95,22 @@ class MusicRepository {
     }
   }
 
-  Future<void> saveTrackMetadata(Track track) {
-    return _isar.upsertTrack(CachedTrack.fromEntity(track));
+  Future<void> saveTrackMetadata(Track track) async {
+    final next = CachedTrack.fromEntity(track);
+    final existing = await _isar.getTrack(track.source, track.sourceId);
+    if (existing != null) {
+      if ((next.localPath == null || next.localPath!.isEmpty) &&
+          existing.localPath != null &&
+          existing.localPath!.isNotEmpty) {
+        next.localPath = existing.localPath;
+      }
+      next.bpm ??= existing.bpm;
+      next.streamUrl ??= existing.streamUrl;
+      if (next.tags.isEmpty && existing.tags.isNotEmpty) {
+        next.tags = existing.tags;
+      }
+    }
+    return _isar.upsertTrack(next);
   }
 
   Future<List<Track>> getCachedTracksByBpm(double minBpm, double maxBpm) async {
