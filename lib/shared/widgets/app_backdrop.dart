@@ -60,27 +60,36 @@ class AppBackdrop extends ConsumerWidget {
                       ],
                       if (style == AppBackgroundStyle.mesh) ...[
                         _Orb(
-                          center: const Alignment(-1.05, -0.82),
-                          radius: 1.2,
-                          color: tokens.accent.withValues(
-                            alpha: (0.25 * glow).clamp(0.0, 0.4),
-                          ),
-                        ),
-                        _Orb(
-                          center: const Alignment(1.08, -0.3),
-                          radius: 1.1,
-                          color: tokens.accentSecondary.withValues(
-                            alpha: (0.19 * glow).clamp(0.0, 0.32),
-                          ),
-                        ),
-                        _Orb(
-                          center: const Alignment(0.35, 1.08),
+                          center: const Alignment(-1.02, -0.88),
                           radius: 1.25,
+                          color: tokens.accent.withValues(
+                            alpha: (0.30 * glow).clamp(0.0, 0.44),
+                          ),
+                        ),
+                        _Orb(
+                          center: const Alignment(1.06, -0.35),
+                          radius: 1.15,
+                          color: tokens.accentSecondary.withValues(
+                            alpha: (0.24 * glow).clamp(0.0, 0.36),
+                          ),
+                        ),
+                        _Orb(
+                          center: const Alignment(-0.55, 0.92),
+                          radius: 1.05,
+                          color: Color.lerp(
+                            tokens.accent,
+                            const Color(0xFFEC4899),
+                            0.35,
+                          )!.withValues(alpha: (0.10 * glow).clamp(0.0, 0.18)),
+                        ),
+                        _Orb(
+                          center: const Alignment(0.65, 1.08),
+                          radius: 1.2,
                           color: Color.lerp(
                             tokens.accent,
                             tokens.accentSecondary,
-                            0.45,
-                          )!.withValues(alpha: (0.12 * glow).clamp(0.0, 0.22)),
+                            0.55,
+                          )!.withValues(alpha: (0.14 * glow).clamp(0.0, 0.24)),
                         ),
                       ],
                     ],
@@ -101,8 +110,8 @@ class AppBackdrop extends ConsumerWidget {
         end: Alignment.bottomRight,
         colors: [
           tokens.canvas,
-          Color.lerp(tokens.canvas, tokens.surface, 0.25)!,
-          tokens.canvas,
+          Color.lerp(tokens.canvas, tokens.surface, 0.34)!,
+          Color.lerp(tokens.canvas, tokens.accent, 0.04)!,
         ],
       );
     }
@@ -128,8 +137,12 @@ class _Orb extends StatelessWidget {
         gradient: RadialGradient(
           center: center,
           radius: radius,
-          colors: [color, color.withValues(alpha: 0.0)],
-          stops: const [0.0, 1.0],
+          colors: [
+            color,
+            color.withValues(alpha: color.a * 0.36),
+            color.withValues(alpha: 0.0),
+          ],
+          stops: const [0.0, 0.48, 1.0],
         ),
       ),
     );

@@ -133,20 +133,20 @@ class AppearanceSettings {
     this.accentId = 'custom',
     this.accentColor = const Color(0xFF8B5CF6),
     this.secondaryColor = const Color(0xFF06B6D4),
-    this.customCanvasColor = const Color(0xFF0C0E16),
-    this.customSurfaceColor = const Color(0xFF141826),
+    this.customCanvasColor = const Color(0xFF080A12),
+    this.customSurfaceColor = const Color(0xFF121625),
     this.customElevatedColor,
-    this.customBorderColor = const Color(0xFF262D42),
+    this.customBorderColor = const Color(0xFF2E3556),
     this.customTextColor,
     this.customSecondaryTextColor,
     this.uiScale = UiScalePreset.compact,
     this.uiScaleFactor = 0.90,
-    this.cardRadius = 18.0,
-    this.buttonRadius = 13.0,
+    this.cardRadius = 20.0,
+    this.buttonRadius = 14.0,
     this.borderWidth = 1.0,
     this.sidebarWidth = 194.0,
-    this.glowIntensity = 0.95,
-    this.borderOpacity = 0.72,
+    this.glowIntensity = 1.15,
+    this.borderOpacity = 0.78,
     this.animationScale = 1.0,
     this.showFftVisualizer = false,
     this.fftStyle = FftVisualizerStyle.auraRing,
@@ -538,13 +538,14 @@ class SavedUiStyle {
         accentId: 'custom',
         accentColor: Color(0xFF8B5CF6),
         secondaryColor: Color(0xFF06B6D4),
-        customCanvasColor: Color(0xFF0C0E16),
-        customSurfaceColor: Color(0xFF141826),
-        customBorderColor: Color(0xFF262D42),
-        cardRadius: 18,
-        buttonRadius: 13,
-        glowIntensity: 0.95,
-        glassOpacity: 0.78,
+        customCanvasColor: Color(0xFF080A12),
+        customSurfaceColor: Color(0xFF121625),
+        customBorderColor: Color(0xFF2E3556),
+        cardRadius: 20,
+        buttonRadius: 14,
+        glowIntensity: 1.15,
+        borderOpacity: 0.78,
+        glassOpacity: 0.80,
         backgroundStyle: AppBackgroundStyle.mesh,
         surfaceStyle: AppSurfaceStyle.glass,
         fftStyle: FftVisualizerStyle.auraRing,
@@ -796,9 +797,26 @@ class AppearanceNotifier extends Notifier<AppearanceSettings> {
       if (file == null || !file.existsSync()) return;
       final decoded = jsonDecode(await file.readAsString());
       if (decoded is Map<String, dynamic> && ref.mounted) {
-        final loaded = AppearanceSettings.fromJson(decoded);
+        var loaded = AppearanceSettings.fromJson(decoded);
+        // Upgrade untouched legacy OpenDeck Neon v3/v4 default colors to v2.0 velvet-obsidian palette.
+        if (decoded['format'] != AppearanceSettings.storageFormat &&
+            loaded.accentColor == const Color(0xFF8B5CF6) &&
+            loaded.secondaryColor == const Color(0xFF06B6D4) &&
+            loaded.customCanvasColor == const Color(0xFF0C0E16) &&
+            loaded.customSurfaceColor == const Color(0xFF141826)) {
+          loaded = loaded.copyWith(
+            customCanvasColor: const Color(0xFF080A12),
+            customSurfaceColor: const Color(0xFF121625),
+            customBorderColor: const Color(0xFF2E3556),
+            cardRadius: 20,
+            buttonRadius: 14,
+            glowIntensity: 1.15,
+            borderOpacity: 0.78,
+            glassOpacity: 0.80,
+          );
+        }
         state = loaded;
-        // Persist migrated v3 format so legacy PC mirror setting stays upgraded.
+        // Persist migrated format so legacy configs stay upgraded.
         if (decoded['format'] != AppearanceSettings.storageFormat) {
           unawaited(_saveToDisk(loaded));
         }

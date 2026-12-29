@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <string>
 
@@ -16,6 +17,12 @@ namespace {
 
 constexpr wchar_t kTrayPopupClass[] = L"OPENDECK_TRAY_MINIPLAYER_CLASS";
 
+// Stable GUID for Windows 11 Notification Area identity.
+// {6D8A4E21-5B73-4F0E-9A14-3C7E2D9B80F1}
+constexpr GUID kOpenDeckTrayGuid = {
+    0x6d8a4e21, 0x5b73, 0x4f0e,
+    {0x9a, 0x14, 0x3c, 0x7e, 0x2d, 0x9b, 0x80, 0xf1}};
+
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();
   int len = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(),
@@ -25,6 +32,35 @@ std::wstring Utf8ToWide(const std::string& utf8) {
   MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), static_cast<int>(utf8.size()),
                       &wide[0], len);
   return wide;
+}
+
+std::wstring FormatTimeMs(int64_t ms) {
+  if (ms < 0) ms = 0;
+  int64_t total_sec = ms / 1000;
+  int64_t mins = total_sec / 60;
+  int64_t secs = total_sec % 60;
+  wchar_t buf[32]{};
+  swprintf_s(buf, L"%lld:%02lld", static_cast<long long>(mins),
+             static_cast<long long>(secs));
+  return buf;
+}
+
+std::wstring SourceDisplayLabel(const std::wstring& src) {
+  if (src == L"yandex") return L"\u042f\u041d\u0414\u0415\u041a\u0421";
+  if (src == L"spotify") return L"SPOTIFY";
+  if (src == L"youtube") return L"YOUTUBE";
+  if (src == L"local") return L"\u041b\u041e\u041a\u0410\u041b\u042c\u041d\u041e";
+  if (src == L"radio") return L"\u0420\u0410\u0414\u0418\u041e";
+  return L"";
+}
+
+Gdiplus::Color SourceBadgeColor(const std::wstring& src) {
+  if (src == L"yandex") return Gdiplus::Color(255, 255, 214, 70);
+  if (src == L"spotify") return Gdiplus::Color(255, 30, 215, 96);
+  if (src == L"youtube") return Gdiplus::Color(255, 255, 78, 69);
+  if (src == L"local") return Gdiplus::Color(255, 56, 189, 248);
+  if (src == L"radio") return Gdiplus::Color(255, 6, 182, 212);
+  return Gdiplus::Color(255, 139, 92, 246);
 }
 
 void AddRoundedRect(Gdiplus::GraphicsPath& path, float x, float y, float w,
@@ -41,6 +77,17 @@ void AddRoundedRect(Gdiplus::GraphicsPath& path, float x, float y, float w,
 
 bool PtInRectF(const RECT& r, int x, int y) {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+int64_t ReadInt64(const flutter::EncodableMap* map, const char* key) {
+  auto it = map->find(flutter::EncodableValue(key));
+  if (it == map->end()) return 0;
+  if (const auto* i32 = std::get_if<int32_t>(&it->second)) return *i32;
+  if (const auto* i64 = std::get_if<int64_t>(&it->second)) return *i64;
+  if (const auto* d = std::get_if<double>(&it->second)) {
+    return static_cast<int64_t>(*d);
+  }
+  return 0;
 }
 
 }  // namespace
@@ -85,23 +132,45 @@ void FlutterWindow::ApplyWindowIcons() {
   HWND hwnd = GetHandle();
   if (!hwnd) return;
   HINSTANCE hinst = GetModuleHandle(nullptr);
-  const int big_cx = (std::max)(48, GetSystemMetrics(SM_CXICON));
-  const int big_cy = (std::max)(48, GetSystemMetrics(SM_CYICON));
-  const int small_cx = (std::max)(16, GetSystemMetrics(SM_CXSMICON));
-  const int small_cy = (std::max)(16, GetSystemMetrics(SM_CYSMICON));
+  UINT dpi = GetDpiForWindow(hwnd);
+  if (dpi == 0) dpi = 96;
+
+  const int big_size = (std::max)(48, MulDiv(48, dpi, 96));
   app_icon_big_ = static_cast<HICON>(LoadImageW(
-      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, big_cx, big_cy,
-      LR_DEFAULTCOLOR));
-  app_icon_small_ = static_cast<HICON>(LoadImageW(
-      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, small_cx, small_cy,
+      hinst, MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON, big_size, big_size,
       LR_DEFAULTCOLOR));
   if (app_icon_big_) {
     SendMessageW(hwnd, WM_SETICON, ICON_BIG,
                  reinterpret_cast<LPARAM>(app_icon_big_));
   }
+  ReloadSmallTrayIcon(dpi);
+}
+
+void FlutterWindow::ReloadSmallTrayIcon(UINT dpi) {
+  HWND hwnd = GetHandle();
+  if (!hwnd) return;
+  if (dpi == 0) dpi = 96;
+  const int small_size = (std::max)(16, GetSystemMetrics(SM_CXSMICON));
+  HICON new_small = static_cast<HICON>(LoadImageW(
+      GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+      small_size, small_size, LR_DEFAULTCOLOR));
+  if (!new_small) {
+    new_small = LoadIconW(nullptr, IDI_APPLICATION);
+  }
+  if (app_icon_small_) {
+    DestroyIcon(app_icon_small_);
+  }
+  app_icon_small_ = new_small;
   if (app_icon_small_) {
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
                  reinterpret_cast<LPARAM>(app_icon_small_));
+  }
+  // Use crisp 32x32/48x48 mip for the Windows 11 tray icon (avoids 20px blur).
+  if (tray_icon_added_) {
+    NOTIFYICONDATAW mod = tray_icon_data_;
+    mod.uFlags = NIF_ICON | (tray_uses_guid_ ? NIF_GUID : 0);
+    mod.hIcon = app_icon_big_ ? app_icon_big_ : app_icon_small_;
+    Shell_NotifyIconW(NIM_MODIFY, &mod);
   }
 }
 
@@ -170,6 +239,23 @@ void FlutterWindow::SetupBackgroundChannel() {
             }
           }
           result->Success(flutter::EncodableValue(tray_icon_added_));
+          return;
+        }
+        if (method == "getTrayStatus") {
+          RECT rc{};
+          const bool got_rect = QueryTrayIconRect(&rc);
+          flutter::EncodableMap status;
+          status[flutter::EncodableValue("iconAdded")] =
+              flutter::EncodableValue(tray_icon_added_);
+          status[flutter::EncodableValue("usesGuid")] =
+              flutter::EncodableValue(tray_uses_guid_);
+          status[flutter::EncodableValue("version4")] =
+              flutter::EncodableValue(tray_v4_);
+          status[flutter::EncodableValue("hasRect")] =
+              flutter::EncodableValue(got_rect);
+          status[flutter::EncodableValue("lastError")] =
+              flutter::EncodableValue(static_cast<int32_t>(tray_last_error_));
+          result->Success(flutter::EncodableValue(status));
           return;
         }
         if (method == "setGlobalHotkeysEnabled") {
@@ -243,6 +329,8 @@ void FlutterWindow::SetupBackgroundChannel() {
                 progress_ = std::clamp(*d, 0.0, 1.0);
               }
             }
+            position_ms_ = (std::max)(int64_t{0}, ReadInt64(map, "positionMs"));
+            duration_ms_ = (std::max)(int64_t{0}, ReadInt64(map, "durationMs"));
             if (tray_popup_hwnd_ && IsWindowVisible(tray_popup_hwnd_)) {
               InvalidateRect(tray_popup_hwnd_, nullptr, FALSE);
             }
@@ -270,19 +358,19 @@ void FlutterWindow::SetupBackgroundChannel() {
   }
 }
 
-bool FlutterWindow::EnsureTrayIcon() {
-  if (tray_icon_added_) return true;
-  HWND hwnd = GetHandle();
-  if (!hwnd) return false;
-
+bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
   ZeroMemory(&tray_icon_data_, sizeof(tray_icon_data_));
   tray_icon_data_.cbSize = sizeof(NOTIFYICONDATAW);
   tray_icon_data_.hWnd = hwnd;
   tray_icon_data_.uID = kTrayIconId;
-  tray_icon_data_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  tray_icon_data_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+  if (use_guid) {
+    tray_icon_data_.uFlags |= NIF_GUID;
+    tray_icon_data_.guidItem = kOpenDeckTrayGuid;
+  }
   tray_icon_data_.uCallbackMessage = kTrayCallbackMsg;
 
-  HICON icon = app_icon_small_;
+  HICON icon = app_icon_big_ ? app_icon_big_ : app_icon_small_;
   if (!icon) {
     icon = LoadIconW(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
   }
@@ -292,16 +380,42 @@ bool FlutterWindow::EnsureTrayIcon() {
   tray_icon_data_.hIcon = icon;
   wcsncpy_s(tray_icon_data_.szTip, L"OpenDeck Music", _TRUNCATE);
 
-  if (Shell_NotifyIconW(NIM_ADD, &tray_icon_data_)) {
-    tray_icon_added_ = true;
-    tray_retry_count_ = 0;
-    KillTimer(hwnd, kTrayRetryTimerId);
-    return true;
+  SetLastError(ERROR_SUCCESS);
+  BOOL ok = Shell_NotifyIconW(NIM_ADD, &tray_icon_data_);
+  if (!ok) {
+    // Clear stale slot after a fast restart or Explorer crash and retry once.
+    Shell_NotifyIconW(NIM_DELETE, &tray_icon_data_);
+    SetLastError(ERROR_SUCCESS);
+    ok = Shell_NotifyIconW(NIM_ADD, &tray_icon_data_);
   }
-  // Recover from stale shell slot (e.g. after fast restart/crash).
-  Shell_NotifyIconW(NIM_DELETE, &tray_icon_data_);
-  if (Shell_NotifyIconW(NIM_ADD, &tray_icon_data_)) {
-    tray_icon_added_ = true;
+  if (!ok) {
+    tray_last_error_ = GetLastError();
+    return false;
+  }
+
+  tray_uses_guid_ = use_guid;
+  tray_icon_added_ = true;
+  tray_last_error_ = ERROR_SUCCESS;
+
+  tray_icon_data_.uVersion = NOTIFYICON_VERSION_4;
+  tray_v4_ = Shell_NotifyIconW(NIM_SETVERSION, &tray_icon_data_) != FALSE;
+  // Re-send tooltip after NIM_SETVERSION so Windows 11 persists it immediately.
+  NOTIFYICONDATAW tip = tray_icon_data_;
+  tip.uFlags = NIF_TIP | NIF_SHOWTIP | (tray_uses_guid_ ? NIF_GUID : 0);
+  wcsncpy_s(tip.szTip, L"OpenDeck Music", _TRUNCATE);
+  Shell_NotifyIconW(NIM_MODIFY, &tip);
+  return true;
+}
+
+bool FlutterWindow::EnsureTrayIcon() {
+  if (tray_icon_added_) return true;
+  HWND hwnd = GetHandle();
+  if (!hwnd) return false;
+
+  // Prefer stable NIF_GUID identity on Windows 11; automatically fall back to
+  // (hWnd, uID) if the portable exe was moved to a different path and Windows
+  // rejected the old GUID path binding.
+  if (TryAddTrayIcon(hwnd, true) || TryAddTrayIcon(hwnd, false)) {
     tray_retry_count_ = 0;
     KillTimer(hwnd, kTrayRetryTimerId);
     return true;
@@ -317,8 +431,26 @@ void FlutterWindow::ScheduleTrayRetry() {
 
 void FlutterWindow::RemoveTrayIcon() {
   if (!tray_icon_added_) return;
-  Shell_NotifyIconW(NIM_DELETE, &tray_icon_data_);
+  NOTIFYICONDATAW del = tray_icon_data_;
+  del.uFlags = tray_uses_guid_ ? NIF_GUID : 0;
+  Shell_NotifyIconW(NIM_DELETE, &del);
   tray_icon_added_ = false;
+  tray_uses_guid_ = false;
+  tray_v4_ = false;
+}
+
+bool FlutterWindow::QueryTrayIconRect(RECT* out_rect) const {
+  if (!tray_icon_added_ || !out_rect) return false;
+  NOTIFYICONIDENTIFIER id{};
+  id.cbSize = sizeof(NOTIFYICONIDENTIFIER);
+  if (tray_uses_guid_) {
+    id.guidItem = kOpenDeckTrayGuid;
+  } else {
+    id.hWnd = tray_icon_data_.hWnd;
+    id.uID = tray_icon_data_.uID;
+  }
+  return SUCCEEDED(Shell_NotifyIconGetRect(&id, out_rect)) &&
+         out_rect->right > out_rect->left;
 }
 
 void FlutterWindow::HideWindowToTray() {
@@ -332,7 +464,7 @@ void FlutterWindow::HideWindowToTray() {
   if (!tray_tip_shown_once_ && tray_icon_added_) {
     tray_tip_shown_once_ = true;
     NOTIFYICONDATAW balloon = tray_icon_data_;
-    balloon.uFlags = NIF_INFO;
+    balloon.uFlags = NIF_INFO | (tray_uses_guid_ ? NIF_GUID : 0);
     balloon.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
     wcsncpy_s(balloon.szInfoTitle, L"OpenDeck Music", _TRUNCATE);
     wcsncpy_s(
@@ -360,7 +492,7 @@ void FlutterWindow::UpdateTrayTooltip(const std::string& utf8_text) {
   std::wstring wide = Utf8ToWide(utf8_text);
   if (wide.empty()) wide = L"OpenDeck Music";
   NOTIFYICONDATAW tip = tray_icon_data_;
-  tip.uFlags = NIF_TIP;
+  tip.uFlags = NIF_TIP | NIF_SHOWTIP | (tray_uses_guid_ ? NIF_GUID : 0);
   wcsncpy_s(tip.szTip, wide.c_str(), _TRUNCATE);
   Shell_NotifyIconW(NIM_MODIFY, &tip);
 }
@@ -384,14 +516,14 @@ void FlutterWindow::EnsureTrayPopupCreated() {
 
   tray_popup_hwnd_ = CreateWindowExW(
       WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kTrayPopupClass, L"OpenDeck MiniPlayer",
-      WS_POPUP, 0, 0, 380, 152, nullptr, nullptr, GetModuleHandle(nullptr),
-      this);
+      WS_POPUP, 0, 0, kPopupBaseW, kPopupBaseH, nullptr, nullptr,
+      GetModuleHandle(nullptr), this);
 
   if (tray_popup_hwnd_) {
     const DWORD round_pref = 2;  // DWMWCP_ROUND (Windows 11)
     DwmSetWindowAttribute(tray_popup_hwnd_, 33, &round_pref,
                           sizeof(round_pref));
-    const COLORREF border_color = RGB(72, 60, 128);
+    const COLORREF border_color = RGB(96, 76, 178);
     DwmSetWindowAttribute(tray_popup_hwnd_, 34, &border_color,
                           sizeof(border_color));
   }
@@ -406,26 +538,41 @@ void FlutterWindow::ToggleTrayPopup() {
     return;
   }
 
-  POINT cursor{};
-  GetCursorPos(&cursor);
-  HMONITOR mon = MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+  POINT anchor{};
+  RECT icon_rc{};
+  const bool has_icon_rc = QueryTrayIconRect(&icon_rc);
+  if (has_icon_rc) {
+    anchor.x = (icon_rc.left + icon_rc.right) / 2;
+    anchor.y = icon_rc.top;
+  } else {
+    GetCursorPos(&anchor);
+  }
+
+  HMONITOR mon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
   MONITORINFO mi{};
   mi.cbSize = sizeof(MONITORINFO);
   GetMonitorInfoW(mon, &mi);
 
   UINT dpi = GetDpiForWindow(tray_popup_hwnd_);
   if (dpi == 0) dpi = 96;
-  const int w = MulDiv(380, dpi, 96);
-  const int h = MulDiv(152, dpi, 96);
+  const int w = MulDiv(kPopupBaseW, dpi, 96);
+  const int h = MulDiv(kPopupBaseH, dpi, 96);
   const int margin = MulDiv(12, dpi, 96);
 
-  int x = cursor.x - w / 2;
-  const int bottom_offset = (mi.rcWork.bottom == mi.rcMonitor.bottom)
-                                ? MulDiv(48, dpi, 96) + margin
-                                : margin;
-  int y = mi.rcWork.bottom - h - bottom_offset;
+  int x = anchor.x - w / 2;
+  int y = 0;
+  if (has_icon_rc && icon_rc.top < mi.rcMonitor.bottom - MulDiv(10, dpi, 96)) {
+    y = icon_rc.top - h - margin;
+  } else {
+    const int bottom_offset = (mi.rcWork.bottom == mi.rcMonitor.bottom)
+                                  ? MulDiv(52, dpi, 96) + margin
+                                  : margin;
+    y = mi.rcWork.bottom - h - bottom_offset;
+  }
+
   if (x + w > mi.rcWork.right - margin) x = mi.rcWork.right - w - margin;
   if (x < mi.rcWork.left + margin) x = mi.rcWork.left + margin;
+  if (y + h > mi.rcWork.bottom - margin) y = mi.rcWork.bottom - h - margin;
   if (y < mi.rcWork.top + margin) y = mi.rcWork.top + margin;
 
   hovered_btn_ = TrayBtn::kNone;
@@ -582,189 +729,273 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-    const float s = static_cast<float>(W) / 380.0f;
+    const float s = static_cast<float>(W) / static_cast<float>(kPopupBaseW);
 
-    // 1. Sleek OpenDeck Neon dark glass backdrop with subtle ambient glow
+    // 1. Deep velvet-obsidian OpenDeck Neon glass backdrop
     Gdiplus::LinearGradientBrush bgBrush(
         Gdiplus::PointF(0, 0),
         Gdiplus::PointF(static_cast<float>(W), static_cast<float>(H)),
-        Gdiplus::Color(255, 22, 26, 40), Gdiplus::Color(255, 11, 13, 21));
+        Gdiplus::Color(255, 19, 23, 38), Gdiplus::Color(255, 8, 10, 18));
     g.FillRectangle(&bgBrush, 0, 0, W, H);
 
-    // Neon purple/cyan subtle corner aura
-    Gdiplus::GraphicsPath glowPath;
-    glowPath.AddEllipse(-30.0f * s, -40.0f * s, 210.0f * s, 140.0f * s);
-    Gdiplus::PathGradientBrush pgb(&glowPath);
-    pgb.SetCenterColor(Gdiplus::Color(55, 139, 92, 246));
-    Gdiplus::Color surr[1] = {Gdiplus::Color(0, 139, 92, 246)};
-    int cnt = 1;
-    pgb.SetSurroundColors(surr, &cnt);
-    g.FillPath(&pgb, &glowPath);
+    // Top-left violet neon aura
+    Gdiplus::GraphicsPath glowViolet;
+    glowViolet.AddEllipse(-50.0f * s, -55.0f * s, 260.0f * s, 180.0f * s);
+    Gdiplus::PathGradientBrush pgbV(&glowViolet);
+    pgbV.SetCenterColor(Gdiplus::Color(72, 139, 92, 246));
+    Gdiplus::Color surrV[1] = {Gdiplus::Color(0, 139, 92, 246)};
+    int cntV = 1;
+    pgbV.SetSurroundColors(surrV, &cntV);
+    g.FillPath(&pgbV, &glowViolet);
 
-    Gdiplus::Pen framePen(Gdiplus::Color(255, 58, 62, 98), 1.2f * s);
+    // Bottom-right cyan neon aura
+    Gdiplus::GraphicsPath glowCyan;
+    glowCyan.AddEllipse(210.0f * s, 50.0f * s, 240.0f * s, 175.0f * s);
+    Gdiplus::PathGradientBrush pgbC(&glowCyan);
+    pgbC.SetCenterColor(Gdiplus::Color(48, 6, 182, 212));
+    Gdiplus::Color surrC[1] = {Gdiplus::Color(0, 6, 182, 212)};
+    int cntC = 1;
+    pgbC.SetSurroundColors(surrC, &cntC);
+    g.FillPath(&pgbC, &glowCyan);
+
+    // Subtle specular frame border
+    Gdiplus::Pen framePen(Gdiplus::Color(255, 62, 68, 110), 1.2f * s);
     g.DrawRectangle(&framePen, 0.5f, 0.5f, static_cast<float>(W) - 1.0f,
                     static_cast<float>(H) - 1.0f);
 
-    // 2. Top neon progress bar + glowing head dot
-    Gdiplus::SolidBrush trackBg(Gdiplus::Color(255, 34, 40, 60));
-    g.FillRectangle(&trackBg, 0.0f, 0.0f, static_cast<float>(W), 3.5f * s);
+    // 2. Top neon progress bar + glowing tip dot
+    Gdiplus::SolidBrush trackBg(Gdiplus::Color(255, 30, 36, 56));
+    g.FillRectangle(&trackBg, 0.0f, 0.0f, static_cast<float>(W), 4.0f * s);
     const float progW = static_cast<float>(W) * static_cast<float>(progress_);
     if (progW > 1.0f) {
       Gdiplus::LinearGradientBrush progBrush(
           Gdiplus::PointF(0, 0), Gdiplus::PointF(static_cast<float>(W), 0),
           Gdiplus::Color(255, 139, 92, 246), Gdiplus::Color(255, 6, 182, 212));
-      g.FillRectangle(&progBrush, 0.0f, 0.0f, progW, 3.5f * s);
-      Gdiplus::SolidBrush dotGlow(Gdiplus::Color(120, 6, 182, 212));
-      g.FillEllipse(&dotGlow, progW - 5.0f * s, -2.5f * s, 9.0f * s, 9.0f * s);
+      g.FillRectangle(&progBrush, 0.0f, 0.0f, progW, 4.0f * s);
+      Gdiplus::SolidBrush dotGlow(Gdiplus::Color(150, 6, 182, 212));
+      g.FillEllipse(&dotGlow, progW - 5.5f * s, -2.5f * s, 10.0f * s, 10.0f * s);
     }
 
-    // 3. Album badge with neon ring
+    // 3. Album badge with outer neon glow ring when playing
+    if (is_playing_) {
+      Gdiplus::GraphicsPath aura;
+      AddRoundedRect(aura, 13.0f * s, 15.0f * s, 58.0f * s, 58.0f * s,
+                     16.0f * s);
+      Gdiplus::Pen auraPen(Gdiplus::Color(65, 139, 92, 246), 3.0f * s);
+      g.DrawPath(&auraPen, &aura);
+    }
     Gdiplus::GraphicsPath iconBgPath;
-    AddRoundedRect(iconBgPath, 16.0f * s, 18.0f * s, 48.0f * s, 48.0f * s,
-                   13.0f * s);
+    AddRoundedRect(iconBgPath, 16.0f * s, 18.0f * s, 52.0f * s, 52.0f * s,
+                   14.0f * s);
     Gdiplus::LinearGradientBrush iconBg(
         Gdiplus::PointF(16.0f * s, 18.0f * s),
-        Gdiplus::PointF(64.0f * s, 66.0f * s),
-        Gdiplus::Color(255, 42, 36, 72), Gdiplus::Color(255, 22, 30, 50));
+        Gdiplus::PointF(68.0f * s, 70.0f * s),
+        Gdiplus::Color(255, 44, 34, 80), Gdiplus::Color(255, 18, 28, 48));
     g.FillPath(&iconBg, &iconBgPath);
-    Gdiplus::Pen iconRing(is_playing_ ? Gdiplus::Color(180, 139, 92, 246)
-                                      : Gdiplus::Color(110, 68, 76, 108),
+    Gdiplus::Pen iconRing(is_playing_ ? Gdiplus::Color(220, 139, 92, 246)
+                                      : Gdiplus::Color(125, 72, 82, 120),
                           1.4f * s);
     g.DrawPath(&iconRing, &iconBgPath);
     if (app_icon_big_) {
-      DrawIconEx(memdc, static_cast<int>(22 * s), static_cast<int>(24 * s),
+      DrawIconEx(memdc, static_cast<int>(24 * s), static_cast<int>(26 * s),
                  app_icon_big_, static_cast<int>(36 * s),
                  static_cast<int>(36 * s), 0, nullptr, DI_NORMAL);
     }
 
-    // 4. Close popup button (X)
-    rc_dismiss_ = {static_cast<LONG>(338 * s), static_cast<LONG>(14 * s),
-                   static_cast<LONG>(364 * s), static_cast<LONG>(40 * s)};
+    // 4. Dismiss popup button (X)
+    rc_dismiss_ = {static_cast<LONG>(362 * s), static_cast<LONG>(14 * s),
+                   static_cast<LONG>(388 * s), static_cast<LONG>(40 * s)};
     if (hovered_btn_ == TrayBtn::kDismiss) {
       Gdiplus::GraphicsPath dp;
       AddRoundedRect(dp, static_cast<float>(rc_dismiss_.left),
                      static_cast<float>(rc_dismiss_.top), 26.0f * s, 26.0f * s,
                      8.0f * s);
-      Gdiplus::SolidBrush db(Gdiplus::Color(255, 46, 54, 78));
+      Gdiplus::SolidBrush db(Gdiplus::Color(255, 48, 56, 86));
       g.FillPath(&db, &dp);
     }
     Gdiplus::Pen xPen(hovered_btn_ == TrayBtn::kDismiss
-                          ? Gdiplus::Color(255, 246, 248, 252)
+                          ? Gdiplus::Color(255, 248, 250, 252)
                           : Gdiplus::Color(255, 148, 163, 184),
                       1.8f * s);
     xPen.SetStartCap(Gdiplus::LineCapRound);
     xPen.SetEndCap(Gdiplus::LineCapRound);
-    g.DrawLine(&xPen, 346.0f * s, 22.0f * s, 356.0f * s, 32.0f * s);
-    g.DrawLine(&xPen, 356.0f * s, 22.0f * s, 346.0f * s, 32.0f * s);
+    g.DrawLine(&xPen, 370.0f * s, 22.0f * s, 380.0f * s, 32.0f * s);
+    g.DrawLine(&xPen, 380.0f * s, 22.0f * s, 370.0f * s, 32.0f * s);
 
-    // 5. Status dot + Title + Artist
+    // 5. Status dot + Source badge + Title + Artist + Time readout
     Gdiplus::FontFamily ff(L"Segoe UI");
-    Gdiplus::Font labelFont(&ff, 9.2f * s, Gdiplus::FontStyleBold,
+    Gdiplus::Font labelFont(&ff, 9.0f * s, Gdiplus::FontStyleBold,
                             Gdiplus::UnitPixel);
-    Gdiplus::Font titleFont(&ff, 13.0f * s, Gdiplus::FontStyleBold,
+    Gdiplus::Font titleFont(&ff, 13.5f * s, Gdiplus::FontStyleBold,
                             Gdiplus::UnitPixel);
-    Gdiplus::Font artistFont(&ff, 10.6f * s, Gdiplus::FontStyleRegular,
+    Gdiplus::Font artistFont(&ff, 10.8f * s, Gdiplus::FontStyleRegular,
                              Gdiplus::UnitPixel);
+    Gdiplus::Font timeFont(&ff, 9.5f * s, Gdiplus::FontStyleRegular,
+                           Gdiplus::UnitPixel);
     Gdiplus::StringFormat sf;
     sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
     Gdiplus::SolidBrush statusDot(is_playing_
                                       ? Gdiplus::Color(255, 6, 182, 212)
-                                      : Gdiplus::Color(255, 120, 130, 154));
-    g.FillEllipse(&statusDot, 76.0f * s, 20.5f * s, 6.0f * s, 6.0f * s);
+                                      : Gdiplus::Color(255, 128, 138, 166));
+    g.FillEllipse(&statusDot, 80.0f * s, 20.5f * s, 6.0f * s, 6.0f * s);
     Gdiplus::SolidBrush labelBrush(is_playing_
                                        ? Gdiplus::Color(255, 6, 182, 212)
-                                       : Gdiplus::Color(255, 148, 158, 178));
-    std::wstring statusText = is_playing_ ? L"OPENDECK \u2022 \u0418\u0413\u0420\u0410\u0415\u0422"
-                                          : L"OPENDECK \u2022 \u041f\u0410\u0423\u0417\u0410";
+                                       : Gdiplus::Color(255, 152, 162, 186));
+    std::wstring statusText = is_playing_
+                                  ? L"\u0418\u0413\u0420\u0410\u0415\u0422"
+                                  : L"\u041f\u0410\u0423\u0417\u0410";
     g.DrawString(statusText.c_str(), -1, &labelFont,
-                 Gdiplus::RectF(86.0f * s, 16.5f * s, 240.0f * s, 14.0f * s),
+                 Gdiplus::RectF(90.0f * s, 16.5f * s, 70.0f * s, 14.0f * s),
                  &sf, &labelBrush);
 
-    Gdiplus::SolidBrush titleBrush(Gdiplus::Color(255, 246, 248, 252));
-    Gdiplus::SolidBrush artistBrush(Gdiplus::Color(255, 160, 170, 192));
+    std::wstring srcLabel = SourceDisplayLabel(track_source_);
+    if (!srcLabel.empty()) {
+      Gdiplus::Color sc = SourceBadgeColor(track_source_);
+      Gdiplus::GraphicsPath bp;
+      AddRoundedRect(bp, 148.0f * s, 15.5f * s, 68.0f * s, 15.5f * s, 7.0f * s);
+      Gdiplus::SolidBrush badgeBg(
+          Gdiplus::Color(44, sc.GetR(), sc.GetG(), sc.GetB()));
+      g.FillPath(&badgeBg, &bp);
+      Gdiplus::Pen badgeBorder(
+          Gdiplus::Color(115, sc.GetR(), sc.GetG(), sc.GetB()), 1.0f * s);
+      g.DrawPath(&badgeBorder, &bp);
+      Gdiplus::SolidBrush badgeText(sc);
+      Gdiplus::StringFormat bsf;
+      bsf.SetAlignment(Gdiplus::StringAlignmentCenter);
+      bsf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+      bsf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+      g.DrawString(srcLabel.c_str(), -1, &labelFont,
+                   Gdiplus::RectF(148.0f * s, 15.0f * s, 68.0f * s, 16.0f * s),
+                   &bsf, &badgeText);
+    }
+
+    Gdiplus::SolidBrush titleBrush(Gdiplus::Color(255, 248, 250, 252));
+    Gdiplus::SolidBrush artistBrush(Gdiplus::Color(255, 168, 178, 204));
     g.DrawString(track_title_.c_str(), -1, &titleFont,
-                 Gdiplus::RectF(76.0f * s, 32.0f * s, 254.0f * s, 20.0f * s),
+                 Gdiplus::RectF(80.0f * s, 34.0f * s, 274.0f * s, 21.0f * s),
                  &sf, &titleBrush);
     g.DrawString(track_artist_.c_str(), -1, &artistFont,
-                 Gdiplus::RectF(76.0f * s, 52.0f * s, 254.0f * s, 16.0f * s),
+                 Gdiplus::RectF(80.0f * s, 54.0f * s, 274.0f * s, 17.0f * s),
                  &sf, &artistBrush);
 
-    // 6. Divider
-    Gdiplus::Pen divPen(Gdiplus::Color(255, 38, 44, 66), 1.0f * s);
-    g.DrawLine(&divPen, 16.0f * s, 80.0f * s, 364.0f * s, 80.0f * s);
+    // 6. Mini time readout bar
+    Gdiplus::SolidBrush timeBrush(Gdiplus::Color(255, 132, 144, 174));
+    if (duration_ms_ > 0) {
+      std::wstring leftT = FormatTimeMs(position_ms_);
+      std::wstring rightT = FormatTimeMs(duration_ms_);
+      g.DrawString(leftT.c_str(), -1, &timeFont,
+                   Gdiplus::RectF(16.0f * s, 77.0f * s, 60.0f * s, 14.0f * s),
+                   &sf, &timeBrush);
+      Gdiplus::StringFormat rightSf;
+      rightSf.SetAlignment(Gdiplus::StringAlignmentFar);
+      rightSf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+      g.DrawString(rightT.c_str(), -1, &timeFont,
+                   Gdiplus::RectF(328.0f * s, 77.0f * s, 60.0f * s, 14.0f * s),
+                   &rightSf, &timeBrush);
+      Gdiplus::SolidBrush mTrack(Gdiplus::Color(255, 36, 42, 66));
+      g.FillRectangle(&mTrack, 58.0f * s, 83.0f * s, 286.0f * s, 3.0f * s);
+      if (progress_ > 0.002) {
+        Gdiplus::LinearGradientBrush mp(
+            Gdiplus::PointF(58.0f * s, 83.0f * s),
+            Gdiplus::PointF(344.0f * s, 83.0f * s),
+            Gdiplus::Color(255, 139, 92, 246),
+            Gdiplus::Color(255, 6, 182, 212));
+        g.FillRectangle(&mp, 58.0f * s, 83.0f * s,
+                        286.0f * s * static_cast<float>(progress_), 3.0f * s);
+      }
+    } else {
+      Gdiplus::Pen divPen(Gdiplus::Color(255, 40, 46, 72), 1.0f * s);
+      g.DrawLine(&divPen, 16.0f * s, 86.0f * s, 388.0f * s, 86.0f * s);
+    }
 
     // 7. Transport row: Prev | Play | Next | Mute | Hide/Open | Exit
-    rc_prev_ = {static_cast<LONG>(16 * s), static_cast<LONG>(95 * s),
-                static_cast<LONG>(54 * s), static_cast<LONG>(133 * s)};
-    rc_play_ = {static_cast<LONG>(60 * s), static_cast<LONG>(92 * s),
-                static_cast<LONG>(104 * s), static_cast<LONG>(136 * s)};
-    rc_next_ = {static_cast<LONG>(110 * s), static_cast<LONG>(95 * s),
-                static_cast<LONG>(148 * s), static_cast<LONG>(133 * s)};
-    rc_mute_ = {static_cast<LONG>(156 * s), static_cast<LONG>(95 * s),
-                static_cast<LONG>(192 * s), static_cast<LONG>(133 * s)};
-    rc_toggle_ = {static_cast<LONG>(202 * s), static_cast<LONG>(97 * s),
-                  static_cast<LONG>(316 * s), static_cast<LONG>(131 * s)};
-    rc_exit_ = {static_cast<LONG>(324 * s), static_cast<LONG>(97 * s),
-                static_cast<LONG>(364 * s), static_cast<LONG>(131 * s)};
+    rc_prev_ = {static_cast<LONG>(16 * s), static_cast<LONG>(108 * s),
+                static_cast<LONG>(56 * s), static_cast<LONG>(148 * s)};
+    rc_play_ = {static_cast<LONG>(62 * s), static_cast<LONG>(104 * s),
+                static_cast<LONG>(110 * s), static_cast<LONG>(152 * s)};
+    rc_next_ = {static_cast<LONG>(116 * s), static_cast<LONG>(108 * s),
+                static_cast<LONG>(156 * s), static_cast<LONG>(148 * s)};
+    rc_mute_ = {static_cast<LONG>(164 * s), static_cast<LONG>(108 * s),
+                static_cast<LONG>(202 * s), static_cast<LONG>(148 * s)};
+    rc_toggle_ = {static_cast<LONG>(212 * s), static_cast<LONG>(110 * s),
+                  static_cast<LONG>(338 * s), static_cast<LONG>(146 * s)};
+    rc_exit_ = {static_cast<LONG>(346 * s), static_cast<LONG>(110 * s),
+                static_cast<LONG>(388 * s), static_cast<LONG>(146 * s)};
 
     auto drawSmallBtn = [&](const RECT& r, TrayBtn id, bool active = false) {
       Gdiplus::GraphicsPath p;
       AddRoundedRect(p, static_cast<float>(r.left), static_cast<float>(r.top),
                      static_cast<float>(r.right - r.left),
-                     static_cast<float>(r.bottom - r.top), 11.0f * s);
+                     static_cast<float>(r.bottom - r.top), 12.0f * s);
       Gdiplus::SolidBrush fill(hovered_btn_ == id
-                                   ? Gdiplus::Color(255, 50, 56, 84)
-                                   : active ? Gdiplus::Color(55, 139, 92, 246)
-                                            : Gdiplus::Color(255, 29, 34, 50));
+                                   ? Gdiplus::Color(255, 52, 58, 92)
+                                   : active ? Gdiplus::Color(68, 139, 92, 246)
+                                            : Gdiplus::Color(255, 26, 31, 49));
       g.FillPath(&fill, &p);
+      if (hovered_btn_ == id || active) {
+        Gdiplus::Pen bp(active ? Gdiplus::Color(180, 139, 92, 246)
+                               : Gdiplus::Color(115, 139, 92, 246),
+                        1.0f * s);
+        g.DrawPath(&bp, &p);
+      }
     };
 
     drawSmallBtn(rc_prev_, TrayBtn::kPrev);
     drawSmallBtn(rc_next_, TrayBtn::kNext);
     drawSmallBtn(rc_mute_, TrayBtn::kMute, is_muted_);
 
-    Gdiplus::SolidBrush whiteBrush(Gdiplus::Color(255, 242, 245, 252));
+    Gdiplus::SolidBrush whiteBrush(Gdiplus::Color(255, 244, 246, 252));
     // Prev (|<)
-    g.FillRectangle(&whiteBrush, 28.5f * s, 108.0f * s, 2.5f * s, 12.0f * s);
-    Gdiplus::PointF prevTri[3] = {{41.0f * s, 108.0f * s},
-                                  {32.0f * s, 114.0f * s},
-                                  {41.0f * s, 120.0f * s}};
+    g.FillRectangle(&whiteBrush, 29.5f * s, 122.0f * s, 2.5f * s, 12.0f * s);
+    Gdiplus::PointF prevTri[3] = {{42.0f * s, 122.0f * s},
+                                  {33.0f * s, 128.0f * s},
+                                  {42.0f * s, 134.0f * s}};
     g.FillPolygon(&whiteBrush, prevTri, 3);
 
     // Next (>|)
-    Gdiplus::PointF nextTri[3] = {{122.5f * s, 108.0f * s},
-                                  {131.5f * s, 114.0f * s},
-                                  {122.5f * s, 120.0f * s}};
+    Gdiplus::PointF nextTri[3] = {{129.5f * s, 122.0f * s},
+                                  {138.5f * s, 128.0f * s},
+                                  {129.5f * s, 134.0f * s}};
     g.FillPolygon(&whiteBrush, nextTri, 3);
-    g.FillRectangle(&whiteBrush, 132.5f * s, 108.0f * s, 2.5f * s, 12.0f * s);
+    g.FillRectangle(&whiteBrush, 139.5f * s, 122.0f * s, 2.5f * s, 12.0f * s);
 
     // Mute speaker glyph
-    Gdiplus::PointF spkPoly[6] = {{165.5f * s, 111.0f * s},
-                                  {169.5f * s, 111.0f * s},
-                                  {174.5f * s, 106.5f * s},
-                                  {174.5f * s, 121.5f * s},
-                                  {169.5f * s, 117.0f * s},
-                                  {165.5f * s, 117.0f * s}};
+    Gdiplus::PointF spkPoly[6] = {{174.5f * s, 125.0f * s},
+                                  {178.5f * s, 125.0f * s},
+                                  {183.5f * s, 120.5f * s},
+                                  {183.5f * s, 135.5f * s},
+                                  {178.5f * s, 131.0f * s},
+                                  {174.5f * s, 131.0f * s}};
     g.FillPolygon(&whiteBrush, spkPoly, 6);
     if (is_muted_) {
       Gdiplus::Pen mp(Gdiplus::Color(255, 248, 113, 113), 1.8f * s);
-      g.DrawLine(&mp, 177.5f * s, 110.5f * s, 184.0f * s, 117.5f * s);
-      g.DrawLine(&mp, 184.0f * s, 110.5f * s, 177.5f * s, 117.5f * s);
+      g.DrawLine(&mp, 186.5f * s, 124.5f * s, 193.0f * s, 131.5f * s);
+      g.DrawLine(&mp, 193.0f * s, 124.5f * s, 186.5f * s, 131.5f * s);
     } else {
-      Gdiplus::Pen wp(Gdiplus::Color(255, 148, 163, 184), 1.5f * s);
-      g.DrawArc(&wp, 174.5f * s, 109.0f * s, 8.0f * s, 10.0f * s, -55.0f, 110.0f);
+      Gdiplus::Pen wp(Gdiplus::Color(255, 160, 174, 204), 1.5f * s);
+      g.DrawArc(&wp, 183.5f * s, 123.0f * s, 8.0f * s, 10.0f * s, -55.0f,
+                110.0f);
     }
 
-    // Play/Pause neon circle button
+    // Play/Pause neon circle with soft outer halo
+    if (is_playing_ || hovered_btn_ == TrayBtn::kPlayPause) {
+      Gdiplus::SolidBrush pHalo(Gdiplus::Color(55, 139, 92, 246));
+      g.FillEllipse(&pHalo, static_cast<float>(rc_play_.left) - 3.0f * s,
+                    static_cast<float>(rc_play_.top) - 3.0f * s,
+                    static_cast<float>(rc_play_.right - rc_play_.left) +
+                        6.0f * s,
+                    static_cast<float>(rc_play_.bottom - rc_play_.top) +
+                        6.0f * s);
+    }
     Gdiplus::LinearGradientBrush playGrad(
         Gdiplus::PointF(static_cast<float>(rc_play_.left),
                         static_cast<float>(rc_play_.top)),
         Gdiplus::PointF(static_cast<float>(rc_play_.right),
                         static_cast<float>(rc_play_.bottom)),
         hovered_btn_ == TrayBtn::kPlayPause
-            ? Gdiplus::Color(255, 166, 126, 255)
+            ? Gdiplus::Color(255, 170, 132, 255)
             : Gdiplus::Color(255, 139, 92, 246),
         Gdiplus::Color(255, 6, 182, 212));
     g.FillEllipse(&playGrad, static_cast<float>(rc_play_.left),
@@ -772,36 +1003,36 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
                   static_cast<float>(rc_play_.right - rc_play_.left),
                   static_cast<float>(rc_play_.bottom - rc_play_.top));
 
-    Gdiplus::SolidBrush darkGlyph(Gdiplus::Color(255, 12, 14, 20));
+    Gdiplus::SolidBrush darkGlyph(Gdiplus::Color(255, 10, 12, 20));
     if (is_playing_) {
-      g.FillRectangle(&darkGlyph, 76.0f * s, 106.5f * s, 4.0f * s, 15.0f * s);
-      g.FillRectangle(&darkGlyph, 84.0f * s, 106.5f * s, 4.0f * s, 15.0f * s);
+      g.FillRectangle(&darkGlyph, 79.5f * s, 120.5f * s, 4.2f * s, 15.0f * s);
+      g.FillRectangle(&darkGlyph, 88.0f * s, 120.5f * s, 4.2f * s, 15.0f * s);
     } else {
-      Gdiplus::PointF playTri[3] = {{78.0f * s, 106.0f * s},
-                                    {90.5f * s, 114.0f * s},
-                                    {78.0f * s, 122.0f * s}};
+      Gdiplus::PointF playTri[3] = {{81.5f * s, 120.0f * s},
+                                    {94.5f * s, 128.0f * s},
+                                    {81.5f * s, 136.0f * s}};
       g.FillPolygon(&darkGlyph, playTri, 3);
     }
 
-    // Dynamic "Скрыть" / "Открыть" pill button
+    // Dynamic "Скрыть" / "Открыть" neon pill button
     const bool mainVisible = IsMainWindowVisible();
     Gdiplus::GraphicsPath togglePath;
     AddRoundedRect(togglePath, static_cast<float>(rc_toggle_.left),
                    static_cast<float>(rc_toggle_.top),
                    static_cast<float>(rc_toggle_.right - rc_toggle_.left),
                    static_cast<float>(rc_toggle_.bottom - rc_toggle_.top),
-                   10.0f * s);
+                   11.0f * s);
     Gdiplus::SolidBrush toggleBg(hovered_btn_ == TrayBtn::kToggleWindow
-                                     ? Gdiplus::Color(65, 139, 92, 246)
-                                     : Gdiplus::Color(255, 29, 34, 50));
+                                     ? Gdiplus::Color(82, 139, 92, 246)
+                                     : Gdiplus::Color(255, 26, 31, 49));
     g.FillPath(&toggleBg, &togglePath);
     Gdiplus::Pen toggleBorder(hovered_btn_ == TrayBtn::kToggleWindow
-                                  ? Gdiplus::Color(210, 139, 92, 246)
-                                  : Gdiplus::Color(255, 52, 60, 86),
+                                  ? Gdiplus::Color(225, 139, 92, 246)
+                                  : Gdiplus::Color(255, 58, 66, 98),
                               1.1f * s);
     g.DrawPath(&toggleBorder, &togglePath);
 
-    Gdiplus::Font btnFont(&ff, 10.6f * s, Gdiplus::FontStyleBold,
+    Gdiplus::Font btnFont(&ff, 10.8f * s, Gdiplus::FontStyleBold,
                           Gdiplus::UnitPixel);
     Gdiplus::StringFormat centerSf;
     centerSf.SetAlignment(Gdiplus::StringAlignmentCenter);
@@ -822,14 +1053,14 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
                    static_cast<float>(rc_exit_.top),
                    static_cast<float>(rc_exit_.right - rc_exit_.left),
                    static_cast<float>(rc_exit_.bottom - rc_exit_.top),
-                   10.0f * s);
+                   11.0f * s);
     Gdiplus::SolidBrush exitBg(hovered_btn_ == TrayBtn::kExit
-                                   ? Gdiplus::Color(75, 239, 68, 68)
-                                   : Gdiplus::Color(255, 29, 34, 50));
+                                   ? Gdiplus::Color(86, 239, 68, 68)
+                                   : Gdiplus::Color(255, 26, 31, 49));
     g.FillPath(&exitBg, &exitPath);
     Gdiplus::Pen exitBorder(hovered_btn_ == TrayBtn::kExit
-                                ? Gdiplus::Color(220, 248, 113, 113)
-                                : Gdiplus::Color(255, 52, 60, 86),
+                                ? Gdiplus::Color(225, 248, 113, 113)
+                                : Gdiplus::Color(255, 58, 66, 98),
                             1.1f * s);
     g.DrawPath(&exitBorder, &exitPath);
 
@@ -839,8 +1070,8 @@ void FlutterWindow::PaintTrayPopup(HWND hwnd) {
                         1.8f * s);
     pwrPen.SetStartCap(Gdiplus::LineCapRound);
     pwrPen.SetEndCap(Gdiplus::LineCapRound);
-    const float pcx = 344.0f * s;
-    const float pcy = 115.0f * s;
+    const float pcx = 367.0f * s;
+    const float pcy = 128.5f * s;
     const float pr = 6.2f * s;
     g.DrawArc(&pwrPen, pcx - pr, pcy - pr, pr * 2.0f, pr * 2.0f, -52.0f,
               284.0f);
@@ -889,6 +1120,14 @@ LRESULT CALLBACK FlutterWindow::TrayPopupWndProc(HWND hwnd, UINT msg, WPARAM wp,
     case WM_KEYDOWN:
       if (wp == VK_ESCAPE) {
         self->HideTrayPopup();
+      } else if (wp == VK_SPACE) {
+        self->HandleTrayPopupClick(TrayBtn::kPlayPause);
+      } else if (wp == VK_RIGHT) {
+        self->HandleTrayPopupClick(TrayBtn::kNext);
+      } else if (wp == VK_LEFT) {
+        self->HandleTrayPopupClick(TrayBtn::kPrev);
+      } else if (wp == 'M') {
+        self->HandleTrayPopupClick(TrayBtn::kMute);
       }
       return 0;
     case WM_MOUSEMOVE: {
@@ -953,10 +1192,12 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  // Handle tray, close, Explorer restart & global media hotkeys BEFORE Flutter
-  // so no framework handler can accidentally swallow WM_CLOSE or tray events.
+  // Handle tray, close, Explorer restart, DPI & global media hotkeys BEFORE
+  // Flutter so nothing can swallow WM_CLOSE or tray notifications.
   if (taskbar_created_msg_ != 0 && message == taskbar_created_msg_) {
     tray_icon_added_ = false;
+    tray_uses_guid_ = false;
+    tray_v4_ = false;
     if (minimize_to_tray_on_close_) {
       if (!EnsureTrayIcon()) ScheduleTrayRetry();
     }
@@ -971,6 +1212,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       }
       DestroyTrayPopup();
       RemoveTrayIcon();
+      break;
+
+    case WM_DPICHANGED:
+      ReloadSmallTrayIcon(HIWORD(wparam));
       break;
 
     case WM_TIMER:
@@ -1013,14 +1258,23 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       return 0;
 
     case kTrayCallbackMsg: {
-      const UINT ev = static_cast<UINT>(lparam);
+      const UINT ev = LOWORD(lparam);
       if (ev == WM_LBUTTONDBLCLK) {
         RestoreWindowFromTray();
         return 0;
       }
-      if (ev == WM_LBUTTONUP) {
-        ToggleTrayPopup();
-        return 0;
+      // NOTIFYICON_VERSION_4 emits both WM_LBUTTONUP and NIN_SELECT; toggle
+      // on NIN_SELECT/NIN_KEYSELECT only so the popup never double-closes.
+      if (tray_v4_) {
+        if (ev == NIN_SELECT || ev == NIN_KEYSELECT) {
+          ToggleTrayPopup();
+          return 0;
+        }
+      } else {
+        if (ev == WM_LBUTTONUP) {
+          ToggleTrayPopup();
+          return 0;
+        }
       }
       if (ev == WM_RBUTTONUP || ev == WM_CONTEXTMENU) {
         ShowTrayContextMenu();

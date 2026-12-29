@@ -150,6 +150,27 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
           color: bg,
           borderRadius: BorderRadius.circular(radius),
           border: Border.all(color: borderColor, width: 1),
+          boxShadow: (widget.selected && glow > 0.2)
+              ? [
+                  BoxShadow(
+                    color: tokens.accent.withValues(
+                      alpha: (0.18 * glow).clamp(0.0, 0.28),
+                    ),
+                    blurRadius: 18,
+                    spreadRadius: 0,
+                  ),
+                ]
+              : _hovered && glow > 0.2
+              ? [
+                  BoxShadow(
+                    color: tokens.accent.withValues(
+                      alpha: (0.10 * glow).clamp(0.0, 0.16),
+                    ),
+                    blurRadius: 14,
+                    spreadRadius: 0,
+                  ),
+                ]
+              : null,
         ),
         child: Material(
           color: Colors.transparent,
@@ -234,11 +255,15 @@ class FrostedGlassBox extends StatelessWidget {
         borderColor ??
         (isGlass
             ? Color.lerp(
-                tokens.borderSubtle.withValues(
+                Color.lerp(
+                  tokens.borderSubtle,
+                  tokens.accent,
+                  0.16,
+                )!.withValues(
                   alpha: tokens.borderOpacity.clamp(0.0, 1.0),
                 ),
-                Colors.white.withValues(alpha: 0.16),
-                0.42,
+                Colors.white.withValues(alpha: 0.18),
+                0.38,
               )!
             : tokens.borderSubtle.withValues(
                 alpha: tokens.borderOpacity.clamp(0.0, 1.0),
@@ -257,15 +282,19 @@ class FrostedGlassBox extends StatelessWidget {
             },
         gradient: isGlass && backgroundColor == null
             ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
                 colors: [
                   Color.lerp(
                     tokens.surfaceElevated,
-                    Colors.white.withValues(alpha: 0.10),
-                    0.24,
+                    Colors.white.withValues(alpha: 0.12),
+                    0.26,
                   )!.withValues(alpha: tokens.glassOpacity.clamp(0.55, 0.96)),
-                  tokens.surfaceGlass,
+                  Color.lerp(
+                    tokens.surfaceGlass,
+                    tokens.accent.withValues(alpha: 0.04),
+                    0.35,
+                  )!,
                 ],
               )
             : null,

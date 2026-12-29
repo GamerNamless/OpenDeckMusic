@@ -432,9 +432,12 @@ class PlayerController extends Notifier<PlayerUiState> {
           .updateTrayMiniPlayer(
             title: track?.title ?? 'OpenDeck Music',
             artist: track?.artist ?? 'Плеер не активен',
+            source: track?.source ?? '',
             isPlaying: state.isPlaying,
             isMuted: state.isMuted,
             progress: state.progress,
+            positionMs: state.position.inMilliseconds,
+            durationMs: state.duration.inMilliseconds,
           ),
     );
 

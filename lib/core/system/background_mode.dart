@@ -158,21 +158,42 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
     } catch (_) {}
   }
 
+  Future<Map<String, Object?>> getTrayStatus() async {
+    if (!Platform.isWindows) return const <String, Object?>{};
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'getTrayStatus',
+      );
+      if (res == null) return const <String, Object?>{};
+      return <String, Object?>{
+        for (final e in res.entries) e.key.toString(): e.value,
+      };
+    } catch (_) {
+      return const <String, Object?>{};
+    }
+  }
+
   Future<void> updateTrayMiniPlayer({
     required String title,
     required String artist,
     required bool isPlaying,
     required double progress,
     bool isMuted = false,
+    String source = '',
+    int positionMs = 0,
+    int durationMs = 0,
   }) async {
     if (!Platform.isWindows) return;
     try {
       await _channel.invokeMethod<void>('updateNowPlaying', <String, Object>{
         'title': title,
         'artist': artist,
+        'source': source,
         'isPlaying': isPlaying,
         'isMuted': isMuted,
         'progress': progress.clamp(0.0, 1.0),
+        'positionMs': positionMs,
+        'durationMs': durationMs,
       });
     } catch (_) {}
   }

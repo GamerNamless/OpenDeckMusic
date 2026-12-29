@@ -7,18 +7,21 @@
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "win32_window.h"
 
-// Hosts the Flutter view and provides a resilient Windows System Tray icon,
-// custom GDI+ floating mini-player popup (Prev, Play/Pause, Next, Mute,
-// Hide/Open, Exit, live track/artist/progress with neon glow), right-click
-// context menu, Explorer restart recovery, and global media hotkeys.
+// Hosts the Flutter view and provides a resilient Windows System Tray icon
+// (NIF_GUID + fallback + NOTIFYICON_VERSION_4 + Explorer recovery), custom
+// GDI+ OpenDeck Neon floating mini-player popup (Prev, Play/Pause, Next, Mute,
+// live source badge & elapsed/total time, Hide/Open, Exit), native right-click
+// context menu, and global media hotkeys.
 class FlutterWindow : public Win32Window {
  public:
   static constexpr UINT kActivateExistingMsg = WM_APP + 402;
+  static constexpr UINT kTrayCallbackMsg = WM_APP + 101;
 
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
@@ -30,10 +33,11 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
-  static constexpr UINT kTrayCallbackMsg = WM_APP + 101;
   static constexpr UINT kTrayIconId = 1001;
   static constexpr UINT_PTR kTrayRetryTimerId = 2001;
-  static constexpr int kMaxTrayRetries = 30;
+  static constexpr int kMaxTrayRetries = 45;
+  static constexpr int kPopupBaseW = 404;
+  static constexpr int kPopupBaseH = 168;
 
   enum HotkeyId : int {
     kHkMediaPlayPause = 3001,
@@ -70,17 +74,20 @@ class FlutterWindow : public Win32Window {
 
   void SetupBackgroundChannel();
   void ApplyWindowIcons();
+  void ReloadSmallTrayIcon(UINT dpi);
+  bool TryAddTrayIcon(HWND hwnd, bool use_guid);
   bool EnsureTrayIcon();
   void RemoveTrayIcon();
   void ScheduleTrayRetry();
   void HideWindowToTray();
   void RestoreWindowFromTray();
   void UpdateTrayTooltip(const std::string& utf8_text);
+  bool QueryTrayIconRect(RECT* out_rect) const;
   void RegisterGlobalHotkeys();
   void UnregisterGlobalHotkeys();
   void InvokeTrayAction(const char* action);
 
-  // Dark floating neon mini-player popup anchored above the taskbar tray
+  // OpenDeck Neon floating mini-player popup anchored above the tray
   void EnsureTrayPopupCreated();
   void ToggleTrayPopup();
   void ShowTrayContextMenu();
@@ -100,6 +107,9 @@ class FlutterWindow : public Win32Window {
   NOTIFYICONDATAW tray_icon_data_{};
   UINT taskbar_created_msg_ = 0;
   bool tray_icon_added_ = false;
+  bool tray_uses_guid_ = false;
+  bool tray_v4_ = false;
+  DWORD tray_last_error_ = 0;
   int tray_retry_count_ = 0;
   bool minimize_to_tray_on_close_ = true;
   bool global_hotkeys_enabled_ = true;
@@ -120,6 +130,8 @@ class FlutterWindow : public Win32Window {
   std::wstring track_source_ = L"";
   bool is_playing_ = false;
   double progress_ = 0.0;
+  int64_t position_ms_ = 0;
+  int64_t duration_ms_ = 0;
   TrayBtn hovered_btn_ = TrayBtn::kNone;
   RECT rc_prev_{}, rc_play_{}, rc_next_{}, rc_mute_{}, rc_toggle_{},
       rc_dismiss_{}, rc_exit_{};
