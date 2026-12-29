@@ -311,6 +311,7 @@ $env:PATH = "C:\Users\root\.cargo\bin;C:\Users\root\flutter\bin;$env:PATH"
 
 if ($RebuildZip -and -not $DryRun) {
     Write-Step "Rebuilding Windows Release ZIP for v$targetSemver..." 'Cyan'
+    $global:LASTEXITCODE = 0
     & (Join-Path $repoRoot 'Release\installers\Rebuild_Release_Folder.ps1')
     if ($LASTEXITCODE -ne 0) { throw "Release ZIP rebuild failed!" }
 }
