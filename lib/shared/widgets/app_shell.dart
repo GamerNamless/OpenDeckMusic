@@ -151,29 +151,16 @@ class AppShell extends ConsumerWidget {
                       child: Column(
                         children: [
                           Expanded(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: switch (tokens.surfaceStyle) {
-                                  AppSurfaceStyle.solid => tokens.surface,
-                                  AppSurfaceStyle.glass => tokens.surfaceGlass,
-                                  AppSurfaceStyle.outline =>
-                                    tokens.surface.withValues(alpha: 0.42),
-                                },
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(
-                                  color: tokens.borderSubtle.withValues(
-                                    alpha: tokens.borderOpacity.clamp(0.0, 1.0),
-                                  ),
+                            child: FrostedGlassBox(
+                              borderRadius: 26,
+                              blurSigma: 14,
+                              shadows: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.30),
+                                  blurRadius: 34,
+                                  offset: const Offset(0, 14),
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.28),
-                                    blurRadius: 32,
-                                    offset: const Offset(0, 14),
-                                  ),
-                                ],
-                              ),
-                              clipBehavior: Clip.antiAlias,
+                              ],
                               child: animatedShell,
                             ),
                           ),
@@ -235,27 +222,16 @@ class _DesktopSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final border = tokens.borderSubtle.withValues(
-      alpha: tokens.borderOpacity.clamp(0.0, 1.0),
-    );
-    return Container(
-      decoration: BoxDecoration(
-        color: switch (tokens.surfaceStyle) {
-          AppSurfaceStyle.solid => tokens.surface,
-          AppSurfaceStyle.glass => tokens.surfaceGlass,
-          AppSurfaceStyle.outline => tokens.surface.withValues(alpha: 0.42),
-        },
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.24),
-            blurRadius: 28,
-            offset: const Offset(0, 12),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
+    return FrostedGlassBox(
+      borderRadius: 26,
+      blurSigma: 20,
+      shadows: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.26),
+          blurRadius: 30,
+          offset: const Offset(0, 12),
+        ),
+      ],
       child: Column(
         crossAxisAlignment: extended
             ? CrossAxisAlignment.stretch
@@ -483,29 +459,17 @@ class _MobileNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: switch (tokens.surfaceStyle) {
-          AppSurfaceStyle.solid => tokens.surface,
-          AppSurfaceStyle.glass => tokens.surfaceGlass,
-          AppSurfaceStyle.outline => tokens.surface.withValues(alpha: 0.42),
-        },
-        borderRadius: BorderRadius.circular(23),
-        border: Border.all(
-          color: tokens.borderSubtle.withValues(
-            alpha: tokens.borderOpacity.clamp(0.0, 1.0),
-          ),
+    return FrostedGlassBox(
+      borderRadius: 28,
+      blurSigma: 22,
+      padding: const EdgeInsets.all(5),
+      shadows: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.36),
+          blurRadius: 28,
+          offset: const Offset(0, 10),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.34),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+      ],
       child: Row(
         children: [
           for (var i = 0; i < items.length; i++)
@@ -549,22 +513,22 @@ class _MobileNavItem extends StatelessWidget {
               milliseconds: (180 * tokens.animationScale).round().clamp(0, 320),
             ),
             curve: Curves.easeOutCubic,
-            height: 52,
+            height: 54,
             decoration: BoxDecoration(
               gradient: selected
                   ? LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        tokens.accent.withValues(alpha: 0.22),
-                        tokens.accent.withValues(alpha: 0.06),
+                        tokens.accent.withValues(alpha: 0.24),
+                        tokens.accent.withValues(alpha: 0.08),
                       ],
                     )
                   : null,
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(22),
               border: Border.all(
                 color: selected
-                    ? tokens.accent.withValues(alpha: 0.34)
+                    ? tokens.accent.withValues(alpha: 0.38)
                     : Colors.transparent,
               ),
             ),

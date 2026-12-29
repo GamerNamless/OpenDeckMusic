@@ -52,10 +52,16 @@ void main() {
       expect(settings.surfaceStyle, AppSurfaceStyle.outline);
       expect(settings.miniPlayerStyle, MiniPlayerStyle.docked);
       expect(settings.playerLayoutStyle, PlayerLayoutStyle.split);
-      expect(AccentPreset.presets.length, greaterThanOrEqualTo(10));
-      expect(SavedUiStyle.builtIns.length, greaterThanOrEqualTo(8));
+      expect(AccentPreset.presets.length, greaterThanOrEqualTo(11));
+      expect(SavedUiStyle.builtIns.length, greaterThanOrEqualTo(9));
       expect(
         SavedUiStyle.builtIns.any((style) => style.name == 'Океанское стекло'),
+        isTrue,
+      );
+      expect(
+        SavedUiStyle.builtIns.any(
+          (style) => style.name == 'Apple & Samsung Glass',
+        ),
         isTrue,
       );
     },

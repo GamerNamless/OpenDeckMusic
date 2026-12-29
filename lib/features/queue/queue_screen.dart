@@ -89,7 +89,7 @@ class QueueScreen extends ConsumerWidget {
                   padding: const EdgeInsets.only(bottom: 6),
                   child: HoverLiftCard(
                     selected: isCurrent,
-                    borderRadius: 11,
+                    borderRadius: tokens.cardRadius,
                     hoverScale: 1.004,
                     onTap: () => controller.playAt(index),
                     child: ListTile(

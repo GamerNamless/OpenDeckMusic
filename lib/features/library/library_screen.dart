@@ -175,14 +175,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       hintText: 'Поиск по трекам, артистам, тегам, году…',
                       prefixIcon: const Icon(Icons.search_rounded, size: 19),
                       filled: true,
-                      fillColor: tokens.surface,
+                      fillColor: tokens.surfaceGlass,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(999),
                         borderSide: BorderSide(color: tokens.borderSubtle),
                       ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(999),
                         borderSide: BorderSide(color: tokens.borderSubtle),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide(
+                          color: tokens.accent,
+                          width: 1.4,
+                        ),
                       ),
                     ),
                   ),
@@ -204,11 +215,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         ? tokens.accent
                         : tokens.textPrimary,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
+                      horizontal: 14,
                       vertical: 12,
                     ),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(999),
                       side: BorderSide(
                         color: activeCount > 0
                             ? tokens.accent.withValues(alpha: 0.65)
@@ -355,7 +366,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     );
 
                     return HoverLiftCard(
-                      borderRadius: 11,
+                      borderRadius: tokens.cardRadius,
                       hoverScale: 1.004,
                       onTap: () {
                         ref

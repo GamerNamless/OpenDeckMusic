@@ -366,13 +366,13 @@ class DarkUiThemeService implements UiThemeService {
         elevation: 0,
         scrolledUnderElevation: 0,
         foregroundColor: tokens.textPrimary,
-        toolbarHeight: 50,
+        toolbarHeight: 54,
         centerTitle: false,
         titleTextStyle: TextStyle(
           color: tokens.textPrimary,
-          fontSize: 18,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.35,
+          fontSize: 21,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.6,
         ),
       ),
       cardTheme: CardThemeData(
@@ -387,7 +387,13 @@ class DarkUiThemeService implements UiThemeService {
           borderRadius: BorderRadius.circular(tokens.cardRadius),
           side: BorderSide(
             color: tokens.surfaceStyle == AppSurfaceStyle.outline
-                ? tokens.accent.withValues(alpha: 0.22)
+                ? tokens.accent.withValues(alpha: 0.24)
+                : tokens.surfaceStyle == AppSurfaceStyle.glass
+                ? Color.lerp(
+                    effectiveBorder,
+                    Colors.white.withValues(alpha: 0.14),
+                    0.35,
+                  )!
                 : effectiveBorder,
             width: tokens.surfaceStyle == AppSurfaceStyle.outline ? 1.2 : 1,
           ),
@@ -398,12 +404,12 @@ class DarkUiThemeService implements UiThemeService {
         backgroundColor: controlColor,
         selectedColor: tokens.accent.withValues(alpha: 0.18),
         secondarySelectedColor: tokens.accent.withValues(alpha: 0.18),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
         labelPadding: const EdgeInsets.symmetric(horizontal: 4),
         iconTheme: IconThemeData(size: 16, color: tokens.accent),
         labelStyle: TextStyle(
           fontSize: 12,
-          fontWeight: FontWeight.w500,
+          fontWeight: FontWeight.w600,
           color: tokens.textPrimary,
         ),
         secondaryLabelStyle: TextStyle(
@@ -420,14 +426,10 @@ class DarkUiThemeService implements UiThemeService {
             width: selected ? 1.2 : 1.0,
           );
         }),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(
-            (tokens.buttonRadius - 1).clamp(4.0, 24.0),
-          ),
-        ),
+        shape: const StadiumBorder(),
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 3,
+        trackHeight: 4.0,
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
         activeTrackColor: tokens.accent,

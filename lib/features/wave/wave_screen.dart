@@ -79,7 +79,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                     ),
                     const SizedBox(height: 12),
                   ],
-                  // Multi-source search bar right at the top
+                  // Multi-source Apple/One UI pill search bar right at the top
                   TextField(
                     key: const Key('wave-search-field'),
                     controller: _searchController,
@@ -88,6 +88,25 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                     decoration: InputDecoration(
                       hintText: 'Поиск треков по подключённым сервисам…',
                       prefixIcon: const Icon(Icons.search_rounded),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide(
+                          color: context.tokens.borderSubtle,
+                        ),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide(
+                          color: context.tokens.borderSubtle,
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide(
+                          color: context.tokens.accent,
+                          width: 1.5,
+                        ),
+                      ),
                       suffixIcon: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -115,7 +134,7 @@ class _WaveScreenState extends ConsumerState<WaveScreen> {
                         ],
                       ),
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
+                        horizontal: 18,
                         vertical: 13,
                       ),
                     ),
@@ -692,10 +711,10 @@ class _TrackCard extends StatelessWidget {
     return HoverLiftCard(
       selected: isCurrent,
       onTap: onTap,
-      borderRadius: 11,
+      borderRadius: tokens.cardRadius,
       hoverScale: 1.004,
       child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
         leading: _TrackCover(
           coverUrl: track.coverUrl,
           isCurrent: isCurrent,
@@ -835,26 +854,26 @@ class _TrackCover extends StatelessWidget {
 
     Widget fallback() => AnimatedContainer(
       duration: const Duration(milliseconds: 200),
-      width: 38,
-      height: 38,
+      width: 42,
+      height: 42,
       decoration: BoxDecoration(
         color: isCurrent ? tokens.accent : tokens.surfaceElevated,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(11),
       ),
       child: Icon(
         isCurrent && isPlaying ? Icons.equalizer_rounded : fallbackIcon,
         color: isCurrent ? const Color(0xFF0E0F12) : tokens.textSecondary,
-        size: 18,
+        size: 19,
       ),
     );
 
     if (coverUrl == null || coverUrl!.isEmpty) return fallback();
 
     return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(11),
       child: SizedBox(
-        width: 38,
-        height: 38,
+        width: 42,
+        height: 42,
         child: Image.network(
           coverUrl!,
           fit: BoxFit.cover,
@@ -991,15 +1010,21 @@ class _WaveHero extends StatelessWidget {
           ],
           stops: const [0.0, 0.48, 1.0],
         ),
-        borderRadius: BorderRadius.circular(tokens.cardRadius + 9),
-        border: Border.all(color: accent.withValues(alpha: 0.34)),
+        borderRadius: BorderRadius.circular(tokens.cardRadius + 10),
+        border: Border.all(
+          color: Color.lerp(
+            accent.withValues(alpha: 0.36),
+            Colors.white.withValues(alpha: 0.18),
+            0.25,
+          )!,
+        ),
         boxShadow: [
           BoxShadow(
             color: accent.withValues(
-              alpha: (0.10 * tokens.glowIntensity).clamp(0.0, 0.2),
+              alpha: (0.12 * tokens.glowIntensity).clamp(0.0, 0.24),
             ),
-            blurRadius: 36,
-            offset: const Offset(0, 14),
+            blurRadius: 40,
+            offset: const Offset(0, 16),
           ),
         ],
       ),
@@ -1011,11 +1036,11 @@ class _WaveHero extends StatelessWidget {
             child: Icon(
               Icons.waves_rounded,
               size: 156,
-              color: accent.withValues(alpha: 0.075),
+              color: accent.withValues(alpha: 0.085),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
+            padding: const EdgeInsets.fromLTRB(20, 18, 18, 18),
             child: Wrap(
               spacing: 18,
               runSpacing: 12,
@@ -1116,19 +1141,11 @@ class _WaveTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
+    return FrostedGlassBox(
       key: const Key('wave-tab-selector'),
+      borderRadius: 999,
+      blurSigma: 16,
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: tokens.surfaceGlass,
-        borderRadius: BorderRadius.circular(tokens.buttonRadius + 8),
-        border: Border.all(
-          color: tokens.borderSubtle.withValues(
-            alpha: tokens.borderOpacity.clamp(0.0, 1.0),
-          ),
-        ),
-      ),
       child: Row(
         children: [
           Expanded(
@@ -1193,7 +1210,7 @@ class _WaveTabButton extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(tokens.buttonRadius + 5),
+        borderRadius: BorderRadius.circular(999),
         onTap: onTap,
         child: AnimatedContainer(
           duration: Duration(
@@ -1206,7 +1223,7 @@ class _WaveTabButton extends StatelessWidget {
             color: selected
                 ? tokens.accent.withValues(alpha: 0.18)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(tokens.buttonRadius + 5),
+            borderRadius: BorderRadius.circular(999),
             border: Border.all(
               color: selected
                   ? tokens.accent.withValues(alpha: 0.4)

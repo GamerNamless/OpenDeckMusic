@@ -147,14 +147,25 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                       hintText: 'Поиск плейлистов по названию или источнику…',
                       prefixIcon: const Icon(Icons.search_rounded, size: 19),
                       filled: true,
-                      fillColor: tokens.surface,
+                      fillColor: tokens.surfaceGlass,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(999),
                         borderSide: BorderSide(color: tokens.borderSubtle),
                       ),
                       enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(999),
                         borderSide: BorderSide(color: tokens.borderSubtle),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(999),
+                        borderSide: BorderSide(
+                          color: tokens.accent,
+                          width: 1.4,
+                        ),
                       ),
                     ),
                   ),
@@ -350,7 +361,7 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
           children: [
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(14),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [

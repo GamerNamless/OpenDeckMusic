@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:audio_session/audio_session.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:just_audio/just_audio.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:opendeck_kernel/kernel.dart';
@@ -453,20 +454,24 @@ const Set<MediaAction> mediaNotificationSystemActions = <MediaAction>{
 const List<int> mediaNotificationCompactIndices = <int>[0, 1, 2];
 
 /// Notification actions: standard transport first (valid compact slots), then
-/// optional shuffle/repeat custom actions for the expanded panel.
+/// shuffle/repeat custom actions with distinct active/inactive drawables so
+/// Android's media shade always shows clearly whether each toggle is pressed.
 List<MediaControl> buildMediaNotificationControls({
   required bool playing,
   required bool shuffleEnabled,
   required MediaControlRepeatMode repeatMode,
 }) {
+  final shuffleIcon = shuffleEnabled
+      ? 'drawable/ic_shuffle_on'
+      : 'drawable/ic_shuffle_off';
   final repeatLabel = switch (repeatMode) {
     MediaControlRepeatMode.off => 'Повтор: выкл',
     MediaControlRepeatMode.all => 'Повтор: очередь',
     MediaControlRepeatMode.one => 'Повтор: трек',
   };
   final repeatIcon = switch (repeatMode) {
-    MediaControlRepeatMode.off ||
-    MediaControlRepeatMode.all => 'drawable/ic_repeat',
+    MediaControlRepeatMode.off => 'drawable/ic_repeat_off',
+    MediaControlRepeatMode.all => 'drawable/ic_repeat_on',
     MediaControlRepeatMode.one => 'drawable/ic_repeat_one',
   };
   return <MediaControl>[
@@ -474,7 +479,7 @@ List<MediaControl> buildMediaNotificationControls({
     if (playing) MediaControl.pause else MediaControl.play,
     MediaControl.skipToNext,
     MediaControl.custom(
-      androidIcon: 'drawable/ic_shuffle',
+      androidIcon: shuffleIcon,
       label: shuffleEnabled ? 'Перемешивание: вкл' : 'Перемешивание: выкл',
       name: 'toggleShuffle',
     ),
@@ -508,6 +513,11 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> Function()? onCycleRepeat;
   bool _shuffleEnabled = false;
   MediaControlRepeatMode _repeatMode = MediaControlRepeatMode.off;
+  bool _hasActiveTrack = false;
+
+  void clearActiveTrack() {
+    _hasActiveTrack = false;
+  }
 
   void updatePlaybackModes({
     required bool shuffleEnabled,
@@ -527,18 +537,43 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   void updateCurrentMediaItem(Track track) {
+    _hasActiveTrack = true;
+    final safeTitle = track.title.trim().isEmpty
+        ? 'Без названия'
+        : track.title.trim();
+    final safeArtist = track.artist.trim().isEmpty
+        ? 'OpenDeck Music'
+        : track.artist.trim();
+    final safeAlbum = track.album?.trim().isNotEmpty == true
+        ? track.album!.trim()
+        : null;
+    Uri? resolvedArtUri;
+    final rawCover = track.coverUrl?.trim();
+    if (rawCover != null && rawCover.isNotEmpty) {
+      resolvedArtUri = rawCover.startsWith('http://') ||
+              rawCover.startsWith('https://') ||
+              rawCover.startsWith('content://') ||
+              rawCover.startsWith('file://')
+          ? Uri.tryParse(rawCover)
+          : Uri.file(rawCover);
+    }
+
     mediaItem.add(
       MediaItem(
         id: track.key,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.durationMs != null
+        title: safeTitle,
+        artist: safeArtist,
+        album: safeAlbum,
+        displayTitle: safeTitle,
+        displaySubtitle: safeArtist,
+        displayDescription: safeAlbum,
+        duration: track.durationMs != null && track.durationMs! > 0
             ? Duration(milliseconds: track.durationMs!)
             : null,
-        artUri: track.coverUrl != null ? Uri.tryParse(track.coverUrl!) : null,
+        artUri: resolvedArtUri,
       ),
     );
+    _broadcastState(_player.playbackEvent);
   }
 
   @override
@@ -553,10 +588,48 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> seek(Duration position) => _player.seek(position);
 
   @override
+  Future<void> fastForward() async {
+    final target = _player.position + const Duration(seconds: 10);
+    final dur = _player.duration;
+    await _player.seek(
+      dur != null && target > dur ? dur : target,
+    );
+  }
+
+  @override
+  Future<void> rewind() async {
+    final target = _player.position - const Duration(seconds: 10);
+    await _player.seek(target < Duration.zero ? Duration.zero : target);
+  }
+
+  @override
   Future<void> skipToNext() async => onSkipNext?.call();
 
   @override
   Future<void> skipToPrevious() async => onSkipPrevious?.call();
+
+  @override
+  Future<void> setShuffleMode(AudioServiceShuffleMode shuffleMode) async {
+    final wantShuffle = shuffleMode != AudioServiceShuffleMode.none;
+    if (wantShuffle != _shuffleEnabled) {
+      await onToggleShuffle?.call();
+    }
+  }
+
+  @override
+  Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
+    final desired = switch (repeatMode) {
+      AudioServiceRepeatMode.none => MediaControlRepeatMode.off,
+      AudioServiceRepeatMode.one => MediaControlRepeatMode.one,
+      AudioServiceRepeatMode.all ||
+      AudioServiceRepeatMode.group => MediaControlRepeatMode.all,
+    };
+    if (desired == _repeatMode) return;
+    // Cycle until matching mode (at most 3 steps) so PlayerController remains source of truth.
+    for (var i = 0; i < 3 && _repeatMode != desired; i++) {
+      await onCycleRepeat?.call();
+    }
+  }
 
   @override
   Future<dynamic> customAction(
@@ -576,6 +649,7 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> stop() async {
+    _hasActiveTrack = false;
     await _player.stop();
     await super.stop();
   }
@@ -594,6 +668,19 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
       shuffleEnabled: _shuffleEnabled,
       repeatMode: _repeatMode,
     );
+    var mappedProcessing = const {
+      ProcessingState.idle: AudioProcessingState.idle,
+      ProcessingState.loading: AudioProcessingState.loading,
+      ProcessingState.buffering: AudioProcessingState.buffering,
+      ProcessingState.ready: AudioProcessingState.ready,
+      ProcessingState.completed: AudioProcessingState.completed,
+    }[_player.processingState]!;
+    // Prevent AudioService from tearing down the notification during transient
+    // `idle` emissions while switching tracks in just_audio.
+    if (_hasActiveTrack && mappedProcessing == AudioProcessingState.idle) {
+      mappedProcessing = AudioProcessingState.loading;
+    }
+
     playbackState.add(
       playbackState.value.copyWith(
         controls: controls,
@@ -601,13 +688,7 @@ class OpenDeckAudioHandler extends BaseAudioHandler with SeekHandler {
         // Expanded notification shows all five actions; compact shows the
         // standard previous / play-pause / next triplet.
         androidCompactActionIndices: mediaNotificationCompactIndices,
-        processingState: const {
-          ProcessingState.idle: AudioProcessingState.idle,
-          ProcessingState.loading: AudioProcessingState.loading,
-          ProcessingState.buffering: AudioProcessingState.buffering,
-          ProcessingState.ready: AudioProcessingState.ready,
-          ProcessingState.completed: AudioProcessingState.completed,
-        }[_player.processingState]!,
+        processingState: mappedProcessing,
         playing: playing,
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
@@ -776,6 +857,11 @@ class AudioServicePlayerService implements PlayerService {
             androidNotificationChannelId: 'org.opendeck.music.playback',
             androidNotificationChannelName: 'OpenDeck Music Playback',
             androidNotificationIcon: 'drawable/ic_stat_opendeck',
+            notificationColor: Color(0xFF141821),
+            artDownscaleWidth: 512,
+            artDownscaleHeight: 512,
+            androidNotificationClickStartsActivity: true,
+            androidResumeOnClick: true,
             androidNotificationOngoing: false,
             androidStopForegroundOnPause: false,
           ),
@@ -962,6 +1048,7 @@ class AudioServicePlayerService implements PlayerService {
     _relayActive = false;
     _relayFallbackAttempted = false;
     _relayFallbackInProgress = false;
+    _handler?.clearActiveTrack();
     await _player.stop();
   }
 

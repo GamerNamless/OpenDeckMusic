@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
@@ -183,6 +185,122 @@ class AnimatedIconPop extends StatelessWidget {
         );
       },
       child: child,
+    );
+  }
+}
+
+/// Apple Music + Samsung One UI frosted liquid glass container.
+///
+/// Renders a blurred translucent surface with a subtle top specular rim when
+/// [DesignTokens.surfaceStyle] is [AppSurfaceStyle.glass], or clean solid /
+/// outline treatments otherwise.
+class FrostedGlassBox extends StatelessWidget {
+  const FrostedGlassBox({
+    super.key,
+    required this.child,
+    this.borderRadius = 24,
+    this.padding,
+    this.blurSigma = 18.0,
+    this.borderColor,
+    this.backgroundColor,
+    this.shadows,
+  });
+
+  final Widget child;
+  final double borderRadius;
+  final EdgeInsetsGeometry? padding;
+  final double blurSigma;
+  final Color? borderColor;
+  final Color? backgroundColor;
+  final List<BoxShadow>? shadows;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final isGlass = tokens.surfaceStyle == AppSurfaceStyle.glass;
+    final isOutline = tokens.surfaceStyle == AppSurfaceStyle.outline;
+    final effectiveBorder =
+        borderColor ??
+        (isGlass
+            ? Color.lerp(
+                tokens.borderSubtle.withValues(
+                  alpha: tokens.borderOpacity.clamp(0.0, 1.0),
+                ),
+                Colors.white.withValues(alpha: 0.16),
+                0.42,
+              )!
+            : tokens.borderSubtle.withValues(
+                alpha: tokens.borderOpacity.clamp(0.0, 1.0),
+              ));
+
+    final content = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color:
+            backgroundColor ??
+            switch (tokens.surfaceStyle) {
+              AppSurfaceStyle.solid => tokens.surface,
+              AppSurfaceStyle.glass => tokens.surfaceGlass,
+              AppSurfaceStyle.outline => tokens.surface.withValues(alpha: 0.42),
+            },
+        gradient: isGlass && backgroundColor == null
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: 0.055),
+                  tokens.surfaceGlass,
+                ],
+              )
+            : null,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: effectiveBorder,
+          width: isOutline ? 1.2 : 1.0,
+        ),
+        boxShadow: shadows,
+      ),
+      child: child,
+    );
+
+    if (!isGlass || blurSigma <= 0) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: content,
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(borderRadius),
+        boxShadow: shadows,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: Container(
+            padding: padding,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color.lerp(
+                    tokens.surfaceGlass,
+                    Colors.white.withValues(alpha: 0.09),
+                    0.32,
+                  )!,
+                  tokens.surfaceGlass,
+                ],
+              ),
+              borderRadius: BorderRadius.circular(borderRadius),
+              border: Border.all(color: effectiveBorder, width: 1.0),
+            ),
+            child: child,
+          ),
+        ),
+      ),
     );
   }
 }
