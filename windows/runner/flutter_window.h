@@ -35,6 +35,7 @@ class FlutterWindow : public Win32Window {
  private:
   static constexpr UINT kTrayIconId = 1001;
   static constexpr UINT_PTR kTrayRetryTimerId = 2001;
+  static constexpr UINT_PTR kTrayHealthTimerId = 2002;
   static constexpr int kMaxTrayRetries = 45;
   static constexpr int kPopupBaseW = 404;
   static constexpr int kPopupBaseH = 168;

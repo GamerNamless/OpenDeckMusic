@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/plugins/plugin_catalog.dart';
+import '../../core/system/background_mode.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/system_update_plugin.dart';
 import '../../core/update/update_installer.dart';
@@ -429,39 +432,71 @@ class _DesktopSidebar extends StatelessWidget {
               ),
             ),
           ),
-          if (extended)
+          if (Platform.isWindows)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-              child: Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: tokens.accentSecondary,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: tokens.accentSecondary.withValues(alpha: 0.5),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Твой звук. Твои правила.',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(fontSize: 10.5),
-                    ),
-                  ),
-                ],
+              padding: EdgeInsets.fromLTRB(
+                extended ? 14 : 0,
+                4,
+                extended ? 14 : 0,
+                12,
+              ),
+              child: Align(
+                alignment: extended
+                    ? Alignment.centerRight
+                    : Alignment.center,
+                child: const _SubtleHideToTrayButton(),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _SubtleHideToTrayButton extends ConsumerStatefulWidget {
+  const _SubtleHideToTrayButton();
+
+  @override
+  ConsumerState<_SubtleHideToTrayButton> createState() =>
+      _SubtleHideToTrayButtonState();
+}
+
+class _SubtleHideToTrayButtonState
+    extends ConsumerState<_SubtleHideToTrayButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Tooltip(
+      message: 'Скрыть в трей',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          key: const Key('sidebar-hide-to-tray'),
+          onTap: () => ref.read(backgroundModeProvider.notifier).hideToTray(),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(7),
+              color: _hovered
+                  ? tokens.accent.withValues(alpha: 0.14)
+                  : Colors.transparent,
+            ),
+            child: Icon(
+              Icons.visibility_off_outlined,
+              size: 14,
+              color: _hovered
+                  ? tokens.textPrimary.withValues(alpha: 0.9)
+                  : tokens.textSecondary.withValues(alpha: 0.36),
+            ),
+          ),
+        ),
       ),
     );
   }

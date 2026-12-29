@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <optional>
 #include <string>
@@ -22,6 +23,28 @@ constexpr wchar_t kTrayPopupClass[] = L"OPENDECK_TRAY_MINIPLAYER_CLASS";
 constexpr GUID kOpenDeckTrayGuid = {
     0x6d8a4e21, 0x5b73, 0x4f0e,
     {0x9a, 0x14, 0x3c, 0x7e, 0x2d, 0x9b, 0x80, 0xf1}};
+
+void WriteTrayDiag(const char* fmt, ...) {
+  wchar_t appdata[MAX_PATH]{};
+  DWORD n = GetEnvironmentVariableW(L"APPDATA", appdata, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH) return;
+  std::wstring dir = std::wstring(appdata) + L"\\org.opendeck\\opendeck_music";
+  CreateDirectoryW((std::wstring(appdata) + L"\\org.opendeck").c_str(), nullptr);
+  CreateDirectoryW(dir.c_str(), nullptr);
+  std::wstring path = dir + L"\\tray_diag.log";
+  FILE* f = nullptr;
+  if (_wfopen_s(&f, path.c_str(), L"a") != 0 || !f) return;
+  SYSTEMTIME st{};
+  GetLocalTime(&st);
+  fprintf(f, "[%02d:%02d:%02d.%03d pid=%lu] ", st.wHour, st.wMinute, st.wSecond,
+          st.wMilliseconds, GetCurrentProcessId());
+  va_list ap;
+  va_start(ap, fmt);
+  vfprintf(f, fmt, ap);
+  va_end(ap);
+  fprintf(f, "\n");
+  fclose(f);
+}
 
 std::wstring Utf8ToWide(const std::string& utf8) {
   if (utf8.empty()) return std::wstring();
@@ -356,6 +379,9 @@ void FlutterWindow::SetupBackgroundChannel() {
       ScheduleTrayRetry();
     }
   }
+  if (HWND hwnd = GetHandle()) {
+    SetTimer(hwnd, kTrayHealthTimerId, 5000, nullptr);
+  }
 }
 
 bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
@@ -383,14 +409,17 @@ bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
   SetLastError(ERROR_SUCCESS);
   BOOL ok = Shell_NotifyIconW(NIM_ADD, &tray_icon_data_);
   if (!ok) {
+    DWORD err1 = GetLastError();
     // Clear stale slot after a fast restart or Explorer crash and retry once.
     Shell_NotifyIconW(NIM_DELETE, &tray_icon_data_);
     SetLastError(ERROR_SUCCESS);
     ok = Shell_NotifyIconW(NIM_ADD, &tray_icon_data_);
-  }
-  if (!ok) {
-    tray_last_error_ = GetLastError();
-    return false;
+    if (!ok) {
+      tray_last_error_ = GetLastError();
+      WriteTrayDiag("NIM_ADD failed guid=%d err1=%lu err2=%lu",
+                    use_guid ? 1 : 0, err1, tray_last_error_);
+      return false;
+    }
   }
 
   tray_uses_guid_ = use_guid;
@@ -408,7 +437,16 @@ bool FlutterWindow::TryAddTrayIcon(HWND hwnd, bool use_guid) {
 }
 
 bool FlutterWindow::EnsureTrayIcon() {
-  if (tray_icon_added_) return true;
+  if (tray_icon_added_) {
+    // Never blindly trust the cached flag — verify Explorer still tracks it.
+    RECT live_rc{};
+    if (QueryTrayIconRect(&live_rc)) {
+      return true;
+    }
+    tray_icon_added_ = false;
+    tray_uses_guid_ = false;
+    tray_v4_ = false;
+  }
   HWND hwnd = GetHandle();
   if (!hwnd) return false;
 
@@ -1164,6 +1202,7 @@ LRESULT CALLBACK FlutterWindow::TrayPopupWndProc(HWND hwnd, UINT msg, WPARAM wp,
 void FlutterWindow::OnDestroy() {
   if (HWND hwnd = GetHandle()) {
     KillTimer(hwnd, kTrayRetryTimerId);
+    KillTimer(hwnd, kTrayHealthTimerId);
   }
   UnregisterGlobalHotkeys();
   DestroyTrayPopup();
@@ -1225,6 +1264,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
           KillTimer(hwnd, kTrayRetryTimerId);
         } else {
           EnsureTrayIcon();
+        }
+        return 0;
+      }
+      if (wparam == kTrayHealthTimerId) {
+        if (minimize_to_tray_on_close_ && !force_quit_) {
+          if (!EnsureTrayIcon()) {
+            ScheduleTrayRetry();
+          }
         }
         return 0;
       }
