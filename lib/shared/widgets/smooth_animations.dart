@@ -1,17 +1,16 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Lightweight, FakeAsync-safe entrance animation (fade + gentle slide + micro-scale).
-class SmoothEntrance extends StatelessWidget {
+/// Lightweight, 120 FPS-safe entrance animation using composited [FadeTransition]
+/// and [SlideTransition] (zero `Opacity` saveLayer allocations, zero child rebuilds).
+class SmoothEntrance extends StatefulWidget {
   const SmoothEntrance({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 260),
-    this.slideY = 8.0,
-    this.scaleBegin = 0.986,
+    this.duration = const Duration(milliseconds: 190),
+    this.slideY = 6.0,
+    this.scaleBegin = 1.0,
     this.curve = Curves.easeOutCubic,
   });
 
@@ -22,34 +21,75 @@ class SmoothEntrance extends StatelessWidget {
   final Curve curve;
 
   @override
-  Widget build(BuildContext context) {
-    final animScale = context.tokens.animationScale;
-    if (animScale <= 0.01) return child;
-    final scaledMs = (duration.inMilliseconds * animScale).round().clamp(1, 1500);
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: Duration(milliseconds: scaledMs),
-      curve: curve,
-      child: child,
-      builder: (context, value, builtChild) {
-        final t = value.clamp(0.0, 1.0);
-        final scale = scaleBegin + (1.0 - scaleBegin) * t;
-        return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, slideY * (1.0 - t)),
-            child: scaleBegin >= 0.999
-                ? builtChild
-                : Transform.scale(scale: scale, child: builtChild),
-          ),
+  State<SmoothEntrance> createState() => _SmoothEntranceState();
+}
+
+class _SmoothEntranceState extends State<SmoothEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late CurvedAnimation _curved;
+  late Animation<Offset> _slide;
+  double _lastScale = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: widget.duration);
+    _curved = CurvedAnimation(parent: _controller, curve: widget.curve);
+    _slide = Tween<Offset>(
+      begin: Offset(0, widget.slideY / 240.0),
+      end: Offset.zero,
+    ).animate(_curved);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scale = context.tokens.animationScale;
+    if (_controller.status == AnimationStatus.dismissed) {
+      if (scale <= 0.01) {
+        _controller.value = 1.0;
+      } else {
+        _controller.duration = Duration(
+          milliseconds: (widget.duration.inMilliseconds * scale)
+              .round()
+              .clamp(1, 900),
         );
-      },
+        _controller.forward();
+      }
+      _lastScale = scale;
+    } else if ((scale - _lastScale).abs() > 0.01) {
+      _lastScale = scale;
+      _controller.duration = Duration(
+        milliseconds: (widget.duration.inMilliseconds * scale)
+            .round()
+            .clamp(1, 900),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (context.tokens.animationScale <= 0.01) return widget.child;
+    return RepaintBoundary(
+      child: FadeTransition(
+        opacity: _curved,
+        child: widget.slideY == 0
+            ? widget.child
+            : SlideTransition(position: _slide, child: widget.child),
+      ),
     );
   }
 }
 
-/// Interactive desktop/touch card surface with smooth hover border glow and
-/// gentle scale/color transition.
+/// Interactive desktop/touch card surface with fast color & border transition.
 class HoverLiftCard extends StatefulWidget {
   const HoverLiftCard({
     super.key,
@@ -59,7 +99,7 @@ class HoverLiftCard extends StatefulWidget {
     this.borderRadius = 12,
     this.padding,
     this.backgroundColor,
-    this.hoverScale = 1.006,
+    this.hoverScale = 1.0,
   });
 
   final Widget child;
@@ -76,15 +116,16 @@ class HoverLiftCard extends StatefulWidget {
 
 class _HoverLiftCardState extends State<HoverLiftCard> {
   bool _hovered = false;
-  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final radius = widget.borderRadius == 12 ? tokens.cardRadius : widget.borderRadius;
+    final radius =
+        widget.borderRadius == 12 ? tokens.cardRadius : widget.borderRadius;
     final glow = tokens.glowIntensity;
-    final animScale = tokens.animationScale;
-    final bg = widget.backgroundColor ??
+    final animMs = (140 * tokens.animationScale).round().clamp(0, 260);
+    final bg =
+        widget.backgroundColor ??
         (widget.selected
             ? tokens.surfaceElevated
             : _hovered
@@ -95,69 +136,36 @@ class _HoverLiftCardState extends State<HoverLiftCard> {
         : _hovered
         ? tokens.accent.withValues(alpha: (0.28 * glow).clamp(0.1, 0.8))
         : tokens.borderSubtle;
-    final scale = animScale <= 0.01
-        ? 1.0
-        : _pressed
-        ? 0.992
-        : _hovered
-        ? widget.hoverScale
-        : 1.0;
 
     return MouseRegion(
       cursor: widget.onTap != null
           ? SystemMouseCursors.click
           : SystemMouseCursors.basic,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: AnimatedScale(
-        scale: scale,
-        duration: Duration(milliseconds: (140 * animScale).round()),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: Duration(milliseconds: animMs),
         curve: Curves.easeOutCubic,
-        child: AnimatedContainer(
-          duration: Duration(milliseconds: (170 * animScale).round()),
-          curve: Curves.easeOutCubic,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(color: borderColor, width: 1),
-            boxShadow: (_hovered || widget.selected) && glow > 0.05
-                ? [
-                    BoxShadow(
-                      color: (widget.selected ? tokens.accent : Colors.black)
-                          .withValues(
-                            alpha: ((widget.selected ? 0.09 : 0.18) * glow)
-                                .clamp(0.0, 0.45),
-                          ),
-                      blurRadius: 12 * glow,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : const [],
-          ),
-          child: Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(radius),
-            clipBehavior: Clip.antiAlias,
-            child: widget.onTap != null
-                ? InkWell(
-                    onTap: widget.onTap,
-                    onHighlightChanged: (h) {
-                      if (mounted && _pressed != h) {
-                        setState(() => _pressed = h);
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(radius),
-                    child: widget.padding != null
-                        ? Padding(padding: widget.padding!, child: widget.child)
-                        : widget.child,
-                  )
-                : widget.padding != null
-                ? Padding(padding: widget.padding!, child: widget.child)
-                : widget.child,
-          ),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(color: borderColor, width: 1),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(radius),
+          clipBehavior: Clip.antiAlias,
+          child: widget.onTap != null
+              ? InkWell(
+                  onTap: widget.onTap,
+                  borderRadius: BorderRadius.circular(radius),
+                  child: widget.padding != null
+                      ? Padding(padding: widget.padding!, child: widget.child)
+                      : widget.child,
+                )
+              : widget.padding != null
+              ? Padding(padding: widget.padding!, child: widget.child)
+              : widget.child,
         ),
       ),
     );
@@ -169,7 +177,7 @@ class AnimatedIconPop extends StatelessWidget {
   const AnimatedIconPop({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 180),
+    this.duration = const Duration(milliseconds: 150),
   });
 
   final Widget child;
@@ -179,13 +187,13 @@ class AnimatedIconPop extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
       duration: duration,
-      switchInCurve: Curves.easeOutBack,
+      switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (widget, animation) {
         return FadeTransition(
           opacity: animation,
           child: ScaleTransition(
-            scale: Tween<double>(begin: 0.78, end: 1.0).animate(animation),
+            scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
             child: widget,
           ),
         );
@@ -195,18 +203,15 @@ class AnimatedIconPop extends StatelessWidget {
   }
 }
 
-/// Apple Music + Samsung One UI frosted liquid glass container.
-///
-/// Renders a blurred translucent surface with a subtle top specular rim when
-/// [DesignTokens.surfaceStyle] is [AppSurfaceStyle.glass], or clean solid /
-/// outline treatments otherwise.
+/// Zero-blur high-FPS specular glass surface (Apple / Samsung One UI aesthetic)
+/// avoiding expensive `BackdropFilter` offscreen render passes during scroll & animations.
 class FrostedGlassBox extends StatelessWidget {
   const FrostedGlassBox({
     super.key,
     required this.child,
     this.borderRadius = 24,
     this.padding,
-    this.blurSigma = 18.0,
+    this.blurSigma = 0.0,
     this.borderColor,
     this.backgroundColor,
     this.shadows,
@@ -239,8 +244,9 @@ class FrostedGlassBox extends StatelessWidget {
                 alpha: tokens.borderOpacity.clamp(0.0, 1.0),
               ));
 
-    final content = Container(
+    return Container(
       padding: padding,
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color:
             backgroundColor ??
@@ -254,7 +260,11 @@ class FrostedGlassBox extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Colors.white.withValues(alpha: 0.055),
+                  Color.lerp(
+                    tokens.surfaceElevated,
+                    Colors.white.withValues(alpha: 0.10),
+                    0.24,
+                  )!.withValues(alpha: tokens.glassOpacity.clamp(0.55, 0.96)),
                   tokens.surfaceGlass,
                 ],
               )
@@ -267,46 +277,6 @@ class FrostedGlassBox extends StatelessWidget {
         boxShadow: shadows,
       ),
       child: child,
-    );
-
-    if (!isGlass || blurSigma <= 0) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: content,
-      );
-    }
-
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(borderRadius),
-        boxShadow: shadows,
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color.lerp(
-                    tokens.surfaceGlass,
-                    Colors.white.withValues(alpha: 0.09),
-                    0.32,
-                  )!,
-                  tokens.surfaceGlass,
-                ],
-              ),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(color: effectiveBorder, width: 1.0),
-            ),
-            child: child,
-          ),
-        ),
-      ),
     );
   }
 }
@@ -326,7 +296,7 @@ class SlidingTabItem {
   final String badgeText;
 }
 
-/// Apple / Samsung One UI segmented pill bar with a smoothly gliding indicator.
+/// Apple / Samsung One UI segmented pill bar with GPU-composited sliding indicator.
 class AnimatedSlidingTabs extends StatelessWidget {
   const AnimatedSlidingTabs({
     super.key,
@@ -347,11 +317,10 @@ class AnimatedSlidingTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final safeIdx = selectedIndex.clamp(0, items.isEmpty ? 0 : items.length - 1);
-    final animMs = (280 * tokens.animationScale).round().clamp(0, 520);
+    final animMs = (220 * tokens.animationScale).round().clamp(0, 420);
 
     return FrostedGlassBox(
       borderRadius: borderRadius,
-      blurSigma: 16,
       padding: const EdgeInsets.all(4),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -372,31 +341,22 @@ class AnimatedSlidingTabs extends StatelessWidget {
                     top: 0,
                     bottom: 0,
                     width: slotWidth,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            tokens.accent.withValues(alpha: 0.24),
-                            tokens.accent.withValues(alpha: 0.12),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(innerRadius),
-                        border: Border.all(
-                          color: tokens.accent.withValues(alpha: 0.45),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: tokens.accent.withValues(
-                              alpha: (0.14 * tokens.glowIntensity).clamp(
-                                0.0,
-                                0.25,
-                              ),
-                            ),
-                            blurRadius: 14,
+                    child: RepaintBoundary(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              tokens.accent.withValues(alpha: 0.24),
+                              tokens.accent.withValues(alpha: 0.12),
+                            ],
                           ),
-                        ],
+                          borderRadius: BorderRadius.circular(innerRadius),
+                          border: Border.all(
+                            color: tokens.accent.withValues(alpha: 0.45),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -427,13 +387,10 @@ class AnimatedSlidingTabs extends StatelessWidget {
                                     ),
                                     const SizedBox(width: 6),
                                     Flexible(
-                                      child: AnimatedDefaultTextStyle(
-                                        duration: Duration(
-                                          milliseconds: (180 *
-                                                  tokens.animationScale)
-                                              .round()
-                                              .clamp(0, 320),
-                                        ),
+                                      child: Text(
+                                        items[i].label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color: i == safeIdx
                                               ? tokens.textPrimary
@@ -443,21 +400,10 @@ class AnimatedSlidingTabs extends StatelessWidget {
                                               ? FontWeight.w700
                                               : FontWeight.w500,
                                         ),
-                                        child: Text(
-                                          items[i].label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 5),
-                                    AnimatedContainer(
-                                      duration: Duration(
-                                        milliseconds: (200 *
-                                                tokens.animationScale)
-                                            .round()
-                                            .clamp(0, 340),
-                                      ),
+                                    Container(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 6,
                                         vertical: 1.5,
@@ -510,7 +456,7 @@ class SmoothExpand extends StatelessWidget {
     super.key,
     required this.visible,
     required this.child,
-    this.duration = const Duration(milliseconds: 260),
+    this.duration = const Duration(milliseconds: 200),
   });
 
   final bool visible;
@@ -522,7 +468,7 @@ class SmoothExpand extends StatelessWidget {
     final scaledMs =
         (duration.inMilliseconds * context.tokens.animationScale)
             .round()
-            .clamp(1, 900);
+            .clamp(1, 700);
     final dur = Duration(milliseconds: scaledMs);
     return AnimatedSize(
       duration: dur,
@@ -532,15 +478,6 @@ class SmoothExpand extends StatelessWidget {
         duration: dur,
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
-        transitionBuilder: (widget, animation) {
-          return FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.97, end: 1.0).animate(animation),
-              child: widget,
-            ),
-          );
-        },
         child: visible ? child : const SizedBox.shrink(),
       ),
     );

@@ -1,11 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/plugins/plugin_catalog.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/system_update_plugin.dart';
+import '../../core/update/update_installer.dart';
+import '../../features/settings/widgets/update_dialog.dart';
 import 'app_backdrop.dart';
 import 'mini_player_bar.dart';
 import 'opendeck_logo.dart';
@@ -131,7 +132,22 @@ class _AppShellState extends ConsumerState<AppShell> {
     Widget updateBannerWidget() {
       final res = updateState.lastResult;
       if (res == null) return const SizedBox.shrink();
-      final url = res.downloadUrl ?? res.releasePageUrl;
+      final install = updateState.installState;
+      final isDownloading = install.stage == UpdateInstallStage.downloading;
+      final pct = install.fraction != null
+          ? ' ${(install.fraction! * 100).round()}%'
+          : '';
+      final bannerText = switch (install.stage) {
+        UpdateInstallStage.downloading =>
+          'Скачивание OpenDeck $updateLatest…$pct',
+        UpdateInstallStage.verifying =>
+          'Проверка файла обновления $updateLatest…',
+        UpdateInstallStage.installing =>
+          'Установка обновления $updateLatest…',
+        UpdateInstallStage.needsPermission =>
+          'Нужно разрешение для установки $updateLatest',
+        _ => 'Доступна новая версия OpenDeck Music $updateLatest',
+      };
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
         child: FrostedGlassBox(
@@ -139,34 +155,64 @@ class _AppShellState extends ConsumerState<AppShell> {
           blurSigma: 14,
           borderColor: tokens.accent.withValues(alpha: 0.45),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.system_update_rounded, color: tokens.accent, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Доступна новая версия OpenDeck Music $updateLatest',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: tokens.textPrimary,
-                    fontWeight: FontWeight.w600,
+              Row(
+                children: [
+                  Icon(
+                    Icons.system_update_rounded,
+                    color: tokens.accent,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      bannerText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: tokens.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    key: const Key('app-update-banner-action'),
+                    onPressed: () => showInAppUpdateDialog(
+                      context,
+                      ref,
+                      autoStartDownload:
+                          install.stage == UpdateInstallStage.idle &&
+                          res.hasDirectBinaryAsset,
+                    ),
+                    child: Text(
+                      install.isBusy
+                          ? 'Открыть'
+                          : install.stage == UpdateInstallStage.needsPermission
+                          ? 'Разрешить'
+                          : 'Обновить',
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Скрыть',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () =>
+                        setState(() => _dismissedVersion = updateLatest),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                  ),
+                ],
+              ),
+              if (install.isBusy) ...[
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: isDownloading ? install.fraction : null,
+                    minHeight: 3.5,
                   ),
                 ),
-              ),
-              if (url != null)
-                TextButton(
-                  onPressed: () =>
-                      launchUrl(url, mode: LaunchMode.externalApplication),
-                  child: const Text('Скачать'),
-                ),
-              IconButton(
-                tooltip: 'Скрыть',
-                visualDensity: VisualDensity.compact,
-                onPressed: () =>
-                    setState(() => _dismissedVersion = updateLatest),
-                icon: const Icon(Icons.close_rounded, size: 16),
-              ),
+              ],
             ],
           ),
         ),
@@ -187,9 +233,8 @@ class _AppShellState extends ConsumerState<AppShell> {
             Expanded(
               child: SmoothEntrance(
                 key: ValueKey<int>(widget.navigationShell.currentIndex),
-                duration: const Duration(milliseconds: 280),
-                slideY: 8.0,
-                scaleBegin: 0.99,
+                duration: const Duration(milliseconds: 190),
+                slideY: 5.0,
                 child: widget.navigationShell,
               ),
             ),
@@ -499,13 +544,10 @@ class _SidebarItem extends StatelessWidget {
               if (extended) ...[
                 const SizedBox(width: 11),
                 Expanded(
-                  child: AnimatedDefaultTextStyle(
-                    duration: Duration(
-                      milliseconds: (200 * tokens.animationScale).round().clamp(
-                        0,
-                        360,
-                      ),
-                    ),
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: selected
                           ? tokens.textPrimary
@@ -513,23 +555,10 @@ class _SidebarItem extends StatelessWidget {
                       fontSize: 12.5,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     ),
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ),
                 ),
-                AnimatedScale(
-                  scale: selected ? 1.0 : 0.0,
-                  duration: Duration(
-                    milliseconds: (220 * tokens.animationScale).round().clamp(
-                      0,
-                      380,
-                    ),
-                  ),
-                  curve: Curves.easeOutBack,
-                  child: Container(
+                if (selected)
+                  Container(
                     width: 6,
                     height: 6,
                     decoration: BoxDecoration(
@@ -537,7 +566,6 @@ class _SidebarItem extends StatelessWidget {
                       shape: BoxShape.circle,
                     ),
                   ),
-                ),
               ],
             ],
           ),
@@ -568,17 +596,16 @@ class _MobileNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final safeIdx = selectedIndex.clamp(0, items.isEmpty ? 0 : items.length - 1);
-    final animMs = (280 * tokens.animationScale).round().clamp(0, 520);
+    final animMs = (220 * tokens.animationScale).round().clamp(0, 420);
 
     return FrostedGlassBox(
       borderRadius: 28,
-      blurSigma: 22,
       padding: const EdgeInsets.all(5),
       shadows: [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.36),
-          blurRadius: 28,
-          offset: const Offset(0, 10),
+          color: Colors.black.withValues(alpha: 0.32),
+          blurRadius: 20,
+          offset: const Offset(0, 8),
         ),
       ],
       child: LayoutBuilder(
@@ -597,19 +624,21 @@ class _MobileNavBar extends StatelessWidget {
                     top: 0,
                     bottom: 0,
                     width: slotWidth,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            tokens.accent.withValues(alpha: 0.24),
-                            tokens.accent.withValues(alpha: 0.09),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: tokens.accent.withValues(alpha: 0.40),
+                    child: RepaintBoundary(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              tokens.accent.withValues(alpha: 0.24),
+                              tokens.accent.withValues(alpha: 0.09),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: tokens.accent.withValues(alpha: 0.40),
+                          ),
                         ),
                       ),
                     ),
@@ -662,31 +691,19 @@ class _MobileNavItem extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                AnimatedScale(
-                  scale: selected ? 1.08 : 1.0,
-                  duration: Duration(
-                    milliseconds: (200 * tokens.animationScale).round().clamp(
-                      0,
-                      360,
-                    ),
-                  ),
-                  curve: Curves.easeOutCubic,
-                  child: Icon(
-                    selected ? item.selectedIcon : item.icon,
-                    size: 20,
-                    color: selected ? tokens.accent : tokens.textSecondary,
-                  ),
+                Icon(
+                  selected ? item.selectedIcon : item.icon,
+                  size: 20,
+                  color: selected ? tokens.accent : tokens.textSecondary,
                 ),
                 const SizedBox(height: 2),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: AnimatedDefaultTextStyle(
-                    duration: Duration(
-                      milliseconds: (180 * tokens.animationScale).round().clamp(
-                        0,
-                        320,
-                      ),
-                    ),
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
                     style: TextStyle(
                       color: selected
                           ? tokens.textPrimary
@@ -694,12 +711,6 @@ class _MobileNavItem extends StatelessWidget {
                       fontSize: 9.5,
                       height: 1.05,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),

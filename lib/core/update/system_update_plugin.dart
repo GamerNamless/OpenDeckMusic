@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:opendeck_kernel/kernel.dart';
 import '../di/kernel_provider.dart';
 import '../logging/app_logger.dart';
 import 'update_checker.dart';
+import 'update_installer.dart';
 
 /// Immutable snapshot of the system update checker module state.
 @immutable
@@ -16,6 +18,7 @@ class SystemUpdateState {
     this.isChecking = false,
     this.lastResult,
     this.lastCheckedAt,
+    this.installState = const UpdateInstallState(),
     this.autoCheckOnStart = true,
     this.checkIntervalHours = 12,
     this.repositorySlug = 'GamerNamless/OpenDeckMusic',
@@ -24,6 +27,7 @@ class SystemUpdateState {
   final bool isChecking;
   final UpdateCheckResult? lastResult;
   final DateTime? lastCheckedAt;
+  final UpdateInstallState installState;
   final bool autoCheckOnStart;
   final int checkIntervalHours;
   final String repositorySlug;
@@ -34,6 +38,7 @@ class SystemUpdateState {
     bool? isChecking,
     UpdateCheckResult? lastResult,
     DateTime? lastCheckedAt,
+    UpdateInstallState? installState,
     bool? autoCheckOnStart,
     int? checkIntervalHours,
     String? repositorySlug,
@@ -42,6 +47,7 @@ class SystemUpdateState {
       isChecking: isChecking ?? this.isChecking,
       lastResult: lastResult ?? this.lastResult,
       lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
+      installState: installState ?? this.installState,
       autoCheckOnStart: autoCheckOnStart ?? this.autoCheckOnStart,
       checkIntervalHours: checkIntervalHours ?? this.checkIntervalHours,
       repositorySlug: repositorySlug ?? this.repositorySlug,
@@ -58,7 +64,9 @@ class SystemUpdateService {
     this.logHub,
     this.httpClient,
     this.context,
-  }) : state = ValueNotifier<SystemUpdateState>(
+    UpdateInstaller? installer,
+  }) : installer = installer ?? UpdateInstaller(),
+       state = ValueNotifier<SystemUpdateState>(
          SystemUpdateState(
            autoCheckOnStart: autoCheckOnStart,
            checkIntervalHours: checkIntervalHours,
@@ -72,12 +80,26 @@ class SystemUpdateService {
   final AppLogHub? logHub;
   final http.Client? httpClient;
   final AppContext? context;
+  final UpdateInstaller installer;
 
   final ValueNotifier<SystemUpdateState> state;
   bool _disposed = false;
   Future<UpdateCheckResult>? _inFlight;
+  Future<UpdateInstallState>? _installInFlight;
 
-  Future<UpdateCheckResult> checkForUpdates({bool manual = false}) {
+  Future<UpdateCheckResult> checkForUpdates({
+    bool manual = false,
+    bool skipIfFresh = false,
+  }) {
+    if (skipIfFresh && !manual) {
+      final lastAt = state.value.lastCheckedAt;
+      if (lastAt != null &&
+          DateTime.now().difference(lastAt) <
+              Duration(hours: checkIntervalHours) &&
+          state.value.lastResult != null) {
+        return Future<UpdateCheckResult>.value(state.value.lastResult!);
+      }
+    }
     if (_inFlight != null) return _inFlight!;
     final future = _runCheck(manual: manual);
     _inFlight = future;
@@ -146,9 +168,69 @@ class SystemUpdateService {
     }
   }
 
+  Future<UpdateInstallState> downloadAndInstallUpdate({
+    UpdateCheckResult? target,
+    bool autoInstall = true,
+  }) {
+    if (_installInFlight != null) return _installInFlight!;
+    final update = target ?? state.value.lastResult;
+    if (update == null || update.status != UpdateStatus.updateAvailable) {
+      return Future<UpdateInstallState>.value(
+        const UpdateInstallState(
+          stage: UpdateInstallStage.error,
+          errorMessage: 'Нет доступного обновления для скачивания.',
+        ),
+      );
+    }
+    final future = installer.downloadAndInstall(
+      update,
+      autoInstall: autoInstall,
+      onProgress: (next) {
+        if (!_disposed) {
+          state.value = state.value.copyWith(installState: next);
+        }
+      },
+    );
+    _installInFlight = future;
+    future.whenComplete(() => _installInFlight = null);
+    return future;
+  }
+
+  Future<UpdateInstallState> retryInstallDownloaded() async {
+    final path = state.value.installState.downloadedFilePath;
+    final update = state.value.lastResult;
+    if (path == null || update == null) {
+      return downloadAndInstallUpdate();
+    }
+    final next = await installer.installDownloadedFile(
+      File(path),
+      update,
+    );
+    if (!_disposed) {
+      state.value = state.value.copyWith(installState: next);
+    }
+    return next;
+  }
+
+  Future<bool> openInstallPermissionSettings() =>
+      installer.openInstallPermissionSettings();
+
+  void cancelUpdateDownload() {
+    installer.cancel();
+  }
+
+  void resetInstallState() {
+    if (!_disposed && !state.value.installState.isBusy) {
+      state.value = state.value.copyWith(
+        installState: const UpdateInstallState(),
+      );
+    }
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    installer.cancel();
     state.dispose();
   }
 }
@@ -200,12 +282,12 @@ class SystemUpdatePlugin implements Plugin {
       if (allowBackgroundAutoCheck && autoCheckOnStart) {
         ctx.trackTimer(
           Timer(const Duration(seconds: 2), () {
-            unawaited(service.checkForUpdates(manual: false));
+            unawaited(service.checkForUpdates(manual: false, skipIfFresh: true));
           }),
         );
         ctx.trackTimer(
           Timer.periodic(Duration(hours: checkIntervalHours), (_) {
-            unawaited(service.checkForUpdates(manual: false));
+            unawaited(service.checkForUpdates(manual: false, skipIfFresh: true));
           }),
         );
       }
@@ -265,6 +347,40 @@ class SystemUpdateController extends Notifier<SystemUpdateState> {
     );
     if (service == null) return null;
     return service.checkForUpdates(manual: true);
+  }
+
+  Future<UpdateInstallState?> downloadAndInstall() async {
+    final kernel = ref.read(kernelProvider).value;
+    final service = kernel?.context.tryGet<SystemUpdateService>(
+      SystemUpdatePlugin.serviceName,
+    );
+    if (service == null) return null;
+    return service.downloadAndInstallUpdate();
+  }
+
+  Future<UpdateInstallState?> retryInstallDownloaded() async {
+    final kernel = ref.read(kernelProvider).value;
+    final service = kernel?.context.tryGet<SystemUpdateService>(
+      SystemUpdatePlugin.serviceName,
+    );
+    if (service == null) return null;
+    return service.retryInstallDownloaded();
+  }
+
+  Future<void> openInstallPermissionSettings() async {
+    final kernel = ref.read(kernelProvider).value;
+    final service = kernel?.context.tryGet<SystemUpdateService>(
+      SystemUpdatePlugin.serviceName,
+    );
+    await service?.openInstallPermissionSettings();
+  }
+
+  void cancelDownload() {
+    final kernel = ref.read(kernelProvider).value;
+    final service = kernel?.context.tryGet<SystemUpdateService>(
+      SystemUpdatePlugin.serviceName,
+    );
+    service?.cancelUpdateDownload();
   }
 }
 

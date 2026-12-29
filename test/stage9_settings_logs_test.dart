@@ -649,6 +649,19 @@ plugins:
       expect(afterReorder.currentTrack?.sourceId, 't2');
       expect(afterReorder.currentIndex, 2);
 
+      // Remove Track 1 (index 0) -> current track remains t2 at index 1.
+      ctrl.removeFromQueue(0);
+      final afterRemove = container.read(playerControllerProvider);
+      expect(afterRemove.queue.length, 2);
+      expect(afterRemove.currentTrack?.sourceId, 't2');
+      expect(afterRemove.currentIndex, 1);
+
+      // Clear queue -> stops playback and resets currentIndex.
+      await ctrl.clearQueue();
+      final afterClear = container.read(playerControllerProvider);
+      expect(afterClear.queue, isEmpty);
+      expect(afterClear.currentIndex, -1);
+
       await fakePlayer.stop();
     });
   });

@@ -9,6 +9,7 @@ enum PluginCategory {
   musicSource('Источники музыки'),
   audioDsp('Аудио и DSP'),
   ui('Интерфейс'),
+  system('Система'),
   tools('Инструменты'),
   debug('Отладка');
 
@@ -120,8 +121,8 @@ abstract final class PluginCatalog {
       title: 'Тёмная и AMOLED-тема',
       category: PluginCategory.ui,
       description:
-          'Оформление в стиле Яндекс.Музыки и Spotify: базовая тёмная и чисто чёрная '
-          'AMOLED-тема с 6 акцентными палитрами и градиентом эквалайзера.',
+          'Оформление OpenDeck Неон и Apple/Samsung Glass: тёмная и AMOLED-тема, '
+          '11 акцентных палитр, 9 встроенных стилей и круговой выбор цветов.',
       icon: Icons.palette_outlined,
       isCore: true,
     ),
@@ -137,7 +138,7 @@ abstract final class PluginCatalog {
     PluginDescriptor(
       id: 'system:update_checker',
       title: 'Модуль обновлений (GitHub Releases)',
-      category: PluginCategory.tools,
+      category: PluginCategory.system,
       description:
           'Системный модуль проверки свежих релизов на GitHub: фоновая проверка при старте, '
           'настройка интервала и подбор сборки под текущую ОС.',

@@ -186,6 +186,13 @@ Future<void> openPluginConfigDialog(
           ),
           actions: [
             TextButton(
+              onPressed: () {
+                ref.read(systemUpdateControllerProvider.notifier).checkNow();
+                Navigator.of(dialogCtx).pop(null);
+              },
+              child: const Text('Проверить сейчас'),
+            ),
+            TextButton(
               onPressed: () => Navigator.of(dialogCtx).pop(null),
               child: const Text('Отмена'),
             ),
@@ -205,6 +212,70 @@ Future<void> openPluginConfigDialog(
         'autoCheckOnStart': saved.autoCheck,
         'checkIntervalHours': saved.intervalHours,
       });
+    }
+    return;
+  }
+
+  if (plugin.id == 'integration:lastfm_scrobbler') {
+    final apiKeyCtrl = TextEditingController(
+      text: (plugin.config['apiKey'] as String?) ?? '',
+    );
+    final secretCtrl = TextEditingController(
+      text: (plugin.config['apiSecret'] as String?) ?? '',
+    );
+    final sessionCtrl = TextEditingController(
+      text: (plugin.config['sessionKey'] as String?) ?? '',
+    );
+    final saved = await showDialog<Map<String, Object?>?>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Настройки Last.fm Scrobbler'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: apiKeyCtrl,
+                decoration: const InputDecoration(labelText: 'API Key'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: secretCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'API Secret'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: sessionCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Session Key'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(null),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop({
+              'apiKey': apiKeyCtrl.text.trim(),
+              'apiSecret': secretCtrl.text.trim(),
+              'sessionKey': sessionCtrl.text.trim(),
+            }),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    apiKeyCtrl.dispose();
+    secretCtrl.dispose();
+    sessionCtrl.dispose();
+    if (saved != null) {
+      await ref
+          .read(kernelProvider.notifier)
+          .updatePluginConfig(plugin.id, saved);
     }
     return;
   }

@@ -255,10 +255,20 @@ class _SpotifyFreeConnectDialog extends StatefulWidget {
 
 class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
   int _mode = 0; // 0 = Public Links (no login/no Premium), 1 = Free sp_dc cookie, 2 = PKCE/Token
+  String? _validationError;
   final TextEditingController _linksCtrl = TextEditingController();
   final TextEditingController _cookieCtrl = TextEditingController();
   final TextEditingController _clientCtrl = TextEditingController();
   final TextEditingController _tokenCtrl = TextEditingController();
+
+  Future<void> _pasteInto(TextEditingController target) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text != null && text.isNotEmpty && mounted) {
+      target.text = text;
+      setState(() => _validationError = null);
+    }
+  }
 
   @override
   void dispose() {
@@ -287,17 +297,26 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                   ChoiceChip(
                     label: const Text('Публичные ссылки'),
                     selected: _mode == 0,
-                    onSelected: (_) => setState(() => _mode = 0),
+                    onSelected: (_) => setState(() {
+                      _mode = 0;
+                      _validationError = null;
+                    }),
                   ),
                   ChoiceChip(
                     label: const Text('Free cookie (sp_dc)'),
                     selected: _mode == 1,
-                    onSelected: (_) => setState(() => _mode = 1),
+                    onSelected: (_) => setState(() {
+                      _mode = 1;
+                      _validationError = null;
+                    }),
                   ),
                   ChoiceChip(
                     label: const Text('PKCE / Токен'),
                     selected: _mode == 2,
-                    onSelected: (_) => setState(() => _mode = 2),
+                    onSelected: (_) => setState(() {
+                      _mode = 2;
+                      _validationError = null;
+                    }),
                   ),
                 ],
               ),
@@ -312,10 +331,20 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                 TextField(
                   controller: _linksCtrl,
                   maxLines: 4,
-                  decoration: const InputDecoration(
+                  onChanged: (_) {
+                    if (_validationError != null) {
+                      setState(() => _validationError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
                     labelText: 'Ссылки на плейлисты/альбомы Spotify',
                     hintText: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      tooltip: 'Вставить из буфера',
+                      onPressed: () => _pasteInto(_linksCtrl),
+                      icon: const Icon(Icons.paste_rounded, size: 18),
+                    ),
                   ),
                 ),
               ] else if (_mode == 1) ...[
@@ -340,9 +369,19 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                 TextField(
                   controller: _cookieCtrl,
                   obscureText: true,
-                  decoration: const InputDecoration(
+                  onChanged: (_) {
+                    if (_validationError != null) {
+                      setState(() => _validationError = null);
+                    }
+                  },
+                  decoration: InputDecoration(
                     labelText: 'Cookie sp_dc (значение или строка Cookie)',
-                    border: OutlineInputBorder(),
+                    border: const OutlineInputBorder(),
+                    suffixIcon: IconButton(
+                      tooltip: 'Вставить из буфера',
+                      onPressed: () => _pasteInto(_cookieCtrl),
+                      icon: const Icon(Icons.paste_rounded, size: 18),
+                    ),
                   ),
                 ),
               ] else ...[
@@ -360,11 +399,20 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                     ),
                     IconButton(
                       tooltip: 'Скопировать Redirect URI',
-                      onPressed: () => Clipboard.setData(
-                        const ClipboardData(
-                          text: SpotifyMusicSource.defaultCallbackUri,
-                        ),
-                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          const ClipboardData(
+                            text: SpotifyMusicSource.defaultCallbackUri,
+                          ),
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Redirect URI скопирован в буфер'),
+                            ),
+                          );
+                        }
+                      },
                       icon: const Icon(Icons.copy_rounded, size: 17),
                     ),
                   ],
@@ -387,6 +435,16 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                   ),
                 ),
               ],
+              if (_validationError != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _validationError!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -400,13 +458,25 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
           onPressed: () {
             if (_mode == 0) {
               final raw = _linksCtrl.text.trim();
-              if (raw.isEmpty) return;
+              if (raw.isEmpty) {
+                setState(
+                  () => _validationError =
+                      'Вставьте хотя бы одну ссылку на плейлист или альбом Spotify.',
+                );
+                return;
+              }
               Navigator.of(context).pop(
                 _SpotifyConnectChoice(cookies: 'public_links:$raw'),
               );
             } else if (_mode == 1) {
               final raw = _cookieCtrl.text.trim();
-              if (raw.isEmpty) return;
+              if (raw.isEmpty) {
+                setState(
+                  () => _validationError =
+                      'Введите значение cookie sp_dc из браузера.',
+                );
+                return;
+              }
               Navigator.of(context).pop(_SpotifyConnectChoice(cookies: raw));
             } else {
               final tok = _tokenCtrl.text.trim();
@@ -417,6 +487,11 @@ class _SpotifyFreeConnectDialogState extends State<_SpotifyFreeConnectDialog> {
                 );
               } else if (cid.isNotEmpty) {
                 Navigator.of(context).pop(_SpotifyConnectChoice(clientId: cid));
+              } else {
+                setState(
+                  () => _validationError =
+                      'Укажите Spotify Client ID или готовый Bearer-токен.',
+                );
               }
             }
           },

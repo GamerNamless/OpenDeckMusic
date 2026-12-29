@@ -302,14 +302,17 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                   track?.coverUrl != null &&
                   track!.coverUrl!.isNotEmpty)
                 Positioned.fill(
-                  child: IgnorePointer(
-                    child: Opacity(
-                      opacity: 0.22,
+                  child: RepaintBoundary(
+                    child: IgnorePointer(
                       child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 54, sigmaY: 54),
+                        imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
                         child: Image.network(
                           track.coverUrl!,
+                          cacheWidth: 128,
+                          filterQuality: FilterQuality.low,
                           fit: BoxFit.cover,
+                          color: Colors.black.withValues(alpha: 0.78),
+                          colorBlendMode: BlendMode.darken,
                           errorBuilder: (_, _, _) => const SizedBox.shrink(),
                         ),
                       ),
@@ -468,13 +471,14 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       CoverArtShape.rounded => 28.0,
     };
     final glow = tokens.glowIntensity.clamp(0.0, 1.8);
-    final animMs = (280 * tokens.animationScale).round().clamp(0, 480);
+    final animMs = (200 * tokens.animationScale).round().clamp(0, 360);
     return Hero(
       tag: MiniPlayerBar.artworkHeroTag,
-      child: AnimatedScale(
-        scale: state.isPlaying ? 1.0 : 0.94,
-        duration: Duration(milliseconds: animMs),
-        curve: Curves.easeOutCubic,
+      child: RepaintBoundary(
+        child: AnimatedScale(
+          scale: state.isPlaying ? 1.0 : 0.95,
+          duration: Duration(milliseconds: animMs),
+          curve: Curves.easeOutCubic,
         child: SizedBox(
           width: size,
           height: size,
@@ -535,6 +539,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                       size,
                       key: ValueKey<String>('art-${track?.key ?? 'empty'}'),
                     ),
+              ),
             ),
           ),
         ),

@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 
-/// New-generation layout controls shared by the embedded Appearance panel and
-/// the separate Appearance Studio window.
+/// Sleek segmented layout controls shared by the embedded Appearance panel and
+/// the standalone Appearance Studio window.
 class InterfaceTuningControls extends ConsumerWidget {
   const InterfaceTuningControls({super.key});
 
@@ -17,22 +17,22 @@ class InterfaceTuningControls extends ConsumerWidget {
     return Card(
       key: const Key('appearance-interface-tuning'),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
                 Container(
-                  width: 34,
-                  height: 34,
+                  width: 32,
+                  height: 32,
                   decoration: BoxDecoration(
                     color: tokens.accent.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     Icons.layers_rounded,
-                    size: 18,
+                    size: 17,
                     color: tokens.accent,
                   ),
                 ),
@@ -47,7 +47,7 @@ class InterfaceTuningControls extends ConsumerWidget {
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                       Text(
-                        'Фон, материал поверхностей и расположение мини-плеера / плеера',
+                        'Фон, стиль карточек, мини-плеер и раскладка плеера',
                         style: Theme.of(context).textTheme.bodySmall
                             ?.copyWith(fontSize: 11.5),
                       ),
@@ -56,10 +56,9 @@ class InterfaceTuningControls extends ConsumerWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
-            _ChoiceGroup<AppBackgroundStyle>(
+            const SizedBox(height: 12),
+            _SegmentedOptionRow<AppBackgroundStyle>(
               title: 'Фон приложения',
-              subtitle: 'Мягкое свечение акцента за контентом',
               icon: Icons.blur_on_rounded,
               options: AppBackgroundStyle.values,
               selected: appearance.backgroundStyle,
@@ -67,10 +66,9 @@ class InterfaceTuningControls extends ConsumerWidget {
               keyPrefix: 'appearance-bg',
               onChanged: notifier.setBackgroundStyle,
             ),
-            const SizedBox(height: 12),
-            _ChoiceGroup<AppSurfaceStyle>(
+            const SizedBox(height: 10),
+            _SegmentedOptionRow<AppSurfaceStyle>(
               title: 'Материал карточек',
-              subtitle: 'Матовые, полупрозрачное стекло или тонкий контур',
               icon: Icons.layers_outlined,
               options: AppSurfaceStyle.values,
               selected: appearance.surfaceStyle,
@@ -78,11 +76,9 @@ class InterfaceTuningControls extends ConsumerWidget {
               keyPrefix: 'appearance-surface',
               onChanged: notifier.setSurfaceStyle,
             ),
-            const SizedBox(height: 12),
-            _ChoiceGroup<MiniPlayerStyle>(
+            const SizedBox(height: 10),
+            _SegmentedOptionRow<MiniPlayerStyle>(
               title: 'Мини-плеер',
-              subtitle:
-                  'Плавающая карточка или классическая закреплённая панель',
               icon: Icons.music_note_rounded,
               options: MiniPlayerStyle.values,
               selected: appearance.miniPlayerStyle,
@@ -90,10 +86,9 @@ class InterfaceTuningControls extends ConsumerWidget {
               keyPrefix: 'appearance-mini',
               onChanged: notifier.setMiniPlayerStyle,
             ),
-            const SizedBox(height: 12),
-            _ChoiceGroup<PlayerLayoutStyle>(
+            const SizedBox(height: 10),
+            _SegmentedOptionRow<PlayerLayoutStyle>(
               title: 'Полноэкранный плеер',
-              subtitle: 'На широком экране — обложка слева, информация справа',
               icon: Icons.aspect_ratio_rounded,
               options: PlayerLayoutStyle.values,
               selected: appearance.playerLayoutStyle,
@@ -108,10 +103,9 @@ class InterfaceTuningControls extends ConsumerWidget {
   }
 }
 
-class _ChoiceGroup<T> extends StatelessWidget {
-  const _ChoiceGroup({
+class _SegmentedOptionRow<T> extends StatelessWidget {
+  const _SegmentedOptionRow({
     required this.title,
-    required this.subtitle,
     required this.icon,
     required this.options,
     required this.selected,
@@ -121,7 +115,6 @@ class _ChoiceGroup<T> extends StatelessWidget {
   });
 
   final String title;
-  final String subtitle;
   final IconData icon;
   final List<T> options;
   final T selected;
@@ -134,41 +127,80 @@ class _ChoiceGroup<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final animMs = (160 * tokens.animationScale).round().clamp(0, 260);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(icon, size: 15, color: tokens.accent),
-            const SizedBox(width: 7),
+            Icon(icon, size: 14, color: tokens.accent),
+            const SizedBox(width: 6),
             Text(
               title,
-              style: Theme.of(context).textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: tokens.textPrimary,
+              ),
             ),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: 22, top: 1, bottom: 6),
-          child: Text(
-            subtitle,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(fontSize: 11),
+        const SizedBox(height: 6),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: tokens.surfaceElevated.withValues(alpha: 0.72),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: tokens.borderSubtle.withValues(alpha: 0.65),
+            ),
           ),
-        ),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final option in options)
-              ChoiceChip(
-                key: Key('$keyPrefix-${_id(option)}'),
-                label: Text(labelOf(option)),
-                selected: option == selected,
-                onSelected: (_) => onChanged(option),
-                visualDensity: VisualDensity.compact,
-              ),
-          ],
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final option in options)
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: Key('$keyPrefix-${_id(option)}'),
+                    borderRadius: BorderRadius.circular(11),
+                    onTap: () => onChanged(option),
+                    child: AnimatedContainer(
+                      duration: Duration(milliseconds: animMs),
+                      curve: Curves.easeOutCubic,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: option == selected
+                            ? tokens.accent.withValues(alpha: 0.22)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(
+                          color: option == selected
+                              ? tokens.accent.withValues(alpha: 0.55)
+                              : Colors.transparent,
+                        ),
+                      ),
+                      child: Text(
+                        labelOf(option),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: option == selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: option == selected
+                              ? tokens.textPrimary
+                              : tokens.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );

@@ -17,6 +17,14 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  final TextEditingController _searchController = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
   int _activeFilterCount(LibraryFilterState f) {
     var count = 0;
     if (f.offlineOnly) count++;
@@ -81,6 +89,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<String>(libraryFilterProvider.select((f) => f.query), (
+      prev,
+      next,
+    ) {
+      if (next.isEmpty && _searchController.text.isNotEmpty) {
+        _searchController.clear();
+        setState(() {});
+      }
+    });
+
     final tokens = context.tokens;
     final filter = ref.watch(libraryFilterProvider);
     final filterNotifier = ref.read(libraryFilterProvider.notifier);
@@ -154,7 +172,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             IconButton(
               key: const Key('library-clear-filters'),
               tooltip: 'Сбросить все фильтры',
-              onPressed: filterNotifier.clearFilters,
+              onPressed: () {
+                _searchController.clear();
+                filterNotifier.clearFilters();
+                setState(() {});
+              },
               icon: const Icon(Icons.filter_alt_off_outlined, size: 19),
             ),
         ],
@@ -169,11 +191,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 Expanded(
                   child: TextField(
                     key: const Key('library-search-field'),
-                    onChanged: filterNotifier.setQuery,
+                    controller: _searchController,
+                    onChanged: (v) {
+                      filterNotifier.setQuery(v);
+                      setState(() {});
+                    },
                     decoration: InputDecoration(
                       isDense: true,
                       hintText: 'Поиск по трекам, артистам, тегам, году…',
                       prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Очистить поиск',
+                              onPressed: () {
+                                _searchController.clear();
+                                filterNotifier.setQuery('');
+                                setState(() {});
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 17),
+                            )
+                          : null,
                       filled: true,
                       fillColor: tokens.surfaceGlass,
                       contentPadding: const EdgeInsets.symmetric(
@@ -342,7 +379,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 if (filter.hasActiveFilters) ...[
                                   const SizedBox(height: 10),
                                   FilledButton.tonal(
-                                    onPressed: filterNotifier.clearFilters,
+                                    onPressed: () {
+                _searchController.clear();
+                filterNotifier.clearFilters();
+                setState(() {});
+              },
                                     child: const Text('Сбросить фильтры'),
                                   ),
                                 ],
@@ -522,6 +563,8 @@ class _LibraryArt extends StatelessWidget {
         height: 38,
         child: Image.network(
           coverUrl!,
+          cacheWidth: 128,
+          filterQuality: FilterQuality.low,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         ),

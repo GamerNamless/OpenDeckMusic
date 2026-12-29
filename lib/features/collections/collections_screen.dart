@@ -20,9 +20,16 @@ class CollectionsScreen extends ConsumerStatefulWidget {
 }
 
 class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   String _search = '';
   String? _sourceFilter;
   bool _showHidden = false;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -142,10 +149,21 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                 children: [
                   TextField(
                     key: const Key('collections-search-field'),
+                    controller: _searchController,
                     onChanged: (v) => setState(() => _search = v),
                     decoration: InputDecoration(
                       hintText: 'Поиск плейлистов по названию или источнику…',
                       prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                      suffixIcon: _search.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Очистить поиск',
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _search = '');
+                              },
+                              icon: const Icon(Icons.close_rounded, size: 17),
+                            )
+                          : null,
                       filled: true,
                       fillColor: tokens.surfaceGlass,
                       contentPadding: const EdgeInsets.symmetric(
@@ -244,6 +262,9 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                             Text(
                               _showHidden
                                   ? 'Скрытых плейлистов нет'
+                                  : (_search.trim().isNotEmpty ||
+                                        _sourceFilter != null)
+                                  ? 'Плейлисты не найдены'
                                   : 'Ваша коллекция плейлистов',
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.titleMedium,
@@ -252,17 +273,35 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                             Text(
                               _showHidden
                                   ? 'Скрытые карточки не удалены: их можно вернуть в коллекцию в любой момент.'
+                                  : (_search.trim().isNotEmpty ||
+                                        _sourceFilter != null)
+                                  ? 'Попробуйте изменить запрос или сбросить фильтр источника.'
                                   : 'Создайте собственный мультисервисный плейлист или подключите Яндекс.Музыку, Spotify и YouTube Music.',
                               textAlign: TextAlign.center,
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                             const SizedBox(height: 14),
-                            FilledButton.tonalIcon(
-                              onPressed: () =>
-                                  showCreatePlaylistDialog(context, ref),
-                              icon: const Icon(Icons.playlist_add_rounded),
-                              label: const Text('Создать плейлист'),
-                            ),
+                            if (!_showHidden &&
+                                (_search.trim().isNotEmpty ||
+                                    _sourceFilter != null))
+                              FilledButton.tonalIcon(
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _search = '';
+                                    _sourceFilter = null;
+                                  });
+                                },
+                                icon: const Icon(Icons.filter_alt_off_outlined),
+                                label: const Text('Сбросить фильтры'),
+                              )
+                            else
+                              FilledButton.tonalIcon(
+                                onPressed: () =>
+                                    showCreatePlaylistDialog(context, ref),
+                                icon: const Icon(Icons.playlist_add_rounded),
+                                label: const Text('Создать плейлист'),
+                              ),
                           ],
                         ),
                       ),
@@ -368,6 +407,8 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                     if (pl.coverUrl != null && pl.coverUrl!.isNotEmpty)
                       Image.network(
                         pl.coverUrl!,
+                        cacheWidth: 360,
+                        filterQuality: FilterQuality.low,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => _GradientCover(
                           gradA: gradA,
@@ -438,33 +479,30 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                     Positioned(
                       right: 8,
                       bottom: 8,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 180),
-                        opacity: _hovered ? 1.0 : 0.82,
-                        child: AnimatedScale(
-                          scale: _hovered ? 1.08 : 0.94,
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          child: Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: tokens.accent,
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.4),
-                                  blurRadius: 10,
-                                  offset: const Offset(0, 3),
-                                ),
-                              ],
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeOutCubic,
+                        width: _hovered ? 36 : 33,
+                        height: _hovered ? 36 : 33,
+                        decoration: BoxDecoration(
+                          color: _hovered
+                              ? tokens.accent
+                              : tokens.accent.withValues(alpha: 0.88),
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: _hovered ? 0.45 : 0.30,
+                              ),
+                              blurRadius: _hovered ? 12 : 8,
+                              offset: const Offset(0, 3),
                             ),
-                            child: const Icon(
-                              Icons.play_arrow_rounded,
-                              color: Color(0xFF0E0F12),
-                              size: 20,
-                            ),
-                          ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Color(0xFF0E0F12),
+                          size: 20,
                         ),
                       ),
                     ),

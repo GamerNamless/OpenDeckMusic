@@ -95,6 +95,8 @@ class MiniPlayerBar extends ConsumerWidget {
                                   height: artSize,
                                   child: Image.network(
                                     track.coverUrl!,
+                                    cacheWidth: 128,
+                                    filterQuality: FilterQuality.low,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, _, _) => fallbackArt(),
                                   ),
@@ -274,11 +276,13 @@ class MiniPlayerBar extends ConsumerWidget {
               ),
             ),
           ),
-          LinearProgressIndicator(
-            value: playerState.isBuffering ? null : playerState.progress,
-            minHeight: isFloating ? 2.5 : 2,
-            backgroundColor: tokens.borderSubtle.withValues(alpha: 0.45),
-            valueColor: AlwaysStoppedAnimation<Color>(progressColor),
+          RepaintBoundary(
+            child: LinearProgressIndicator(
+              value: playerState.isBuffering ? null : playerState.progress,
+              minHeight: isFloating ? 2.5 : 2,
+              backgroundColor: tokens.borderSubtle.withValues(alpha: 0.45),
+              valueColor: AlwaysStoppedAnimation<Color>(progressColor),
+            ),
           ),
         ],
       ),

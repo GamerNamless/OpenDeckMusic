@@ -456,12 +456,14 @@ class StreamerOverlayService {
   void _writeTxtSnapshot(StreamerNowPlaying info) {
     final path = _config.txtFilePath;
     if (path == null || path.trim().isEmpty) return;
-    try {
-      File(path).writeAsStringSync(
-        '${info.artist} — ${info.title} [${info.sourceLabel}]',
-        flush: true,
-      );
-    } catch (_) {}
+    unawaited(
+      File(path)
+          .writeAsString(
+            '${info.artist} — ${info.title} [${info.sourceLabel}]',
+            flush: true,
+          )
+          .catchError((_) => File(path)),
+    );
   }
 
   void _emitState() {
@@ -502,16 +504,17 @@ class StreamerOverlayPlugin implements Plugin {
     final config = StreamerAlertConfig.fromMap(ctx.config);
     final service = StreamerOverlayService(initialConfig: config);
 
-    ctx.provide<StreamerOverlayService>(
-      StreamerOverlayService.serviceName,
-      service,
-    );
+    ctx.effect(() {
+      ctx.onDisposeAsync(service.dispose);
+      ctx.provide<StreamerOverlayService>(
+        StreamerOverlayService.serviceName,
+        service,
+      );
+    });
 
     if (config.autoStart) {
       await service.startServer();
     }
-
-    ctx.scope.add(service.dispose);
   }
 
   @override

@@ -22,9 +22,16 @@ class PluginsScreen extends ConsumerStatefulWidget {
 }
 
 class _PluginsScreenState extends ConsumerState<PluginsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   PluginCategory? _selectedCategory;
   String _searchQuery = '';
   _PluginScope _scope = _PluginScope.main;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -171,7 +178,11 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Встроенные плагины OpenDeck Music',
+                                _scope == _PluginScope.embedded
+                                    ? 'Встроенные плагины OpenDeck Music'
+                                    : _scope == _PluginScope.hidden
+                                    ? 'Скрытые модули'
+                                    : 'Дополнительные плагины',
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                               const SizedBox(height: 2),
@@ -192,10 +203,21 @@ class _PluginsScreenState extends ConsumerState<PluginsScreen> {
                 const SizedBox(height: 10),
                 TextField(
                   key: const Key('plugins-search-field'),
+                  controller: _searchController,
                   onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     hintText: 'Поиск плагина по названию, ID или описанию…',
-                    prefixIcon: Icon(Icons.search_rounded, size: 19),
+                    prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            tooltip: 'Очистить поиск',
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                            icon: const Icon(Icons.close_rounded, size: 17),
+                          )
+                        : null,
                   ),
                 ),
                 const SizedBox(height: 8),

@@ -876,6 +876,8 @@ class _TrackCover extends StatelessWidget {
         height: 42,
         child: Image.network(
           coverUrl!,
+          cacheWidth: 128,
+          filterQuality: FilterQuality.low,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
         ),

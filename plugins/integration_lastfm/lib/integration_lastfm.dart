@@ -39,6 +39,7 @@ class LastFmScrobblerService {
 
   final List<ScrobbleEntry> _history = <ScrobbleEntry>[];
   String? _lastScrobbledTrackKey;
+  int _lastPositionMs = 0;
 
   List<ScrobbleEntry> get history => List<ScrobbleEntry>.unmodifiable(_history);
 
@@ -50,10 +51,20 @@ class LastFmScrobblerService {
   Future<void> handleSnapshot(PlayerSnapshot snapshot) async {
     final track = snapshot.currentTrack;
     if (track == null || !snapshot.isPlaying) return;
-    if (_lastScrobbledTrackKey == track.key) return;
+
+    final positionMs = snapshot.position.inMilliseconds;
+    // Allow re-scrobbling if user restarted the same track from the beginning.
+    if (_lastScrobbledTrackKey == track.key) {
+      if (_lastPositionMs >= 30000 && positionMs < 5000) {
+        _lastScrobbledTrackKey = null;
+      } else {
+        _lastPositionMs = positionMs;
+        return;
+      }
+    }
+    _lastPositionMs = positionMs;
 
     final durationMs = snapshot.duration.inMilliseconds;
-    final positionMs = snapshot.position.inMilliseconds;
     final reachedHalf = durationMs >= 30000 && positionMs >= durationMs ~/ 2;
     final reachedFourMin = positionMs >= 240000;
 
@@ -101,10 +112,12 @@ class LastFmScrobblerService {
     sigInput.write(apiSecret);
     final apiSig = md5.convert(utf8.encode(sigInput.toString())).toString();
 
-    final response = await _http.post(
-      Uri.parse(endpoint),
-      body: <String, String>{...params, 'api_sig': apiSig, 'format': 'json'},
-    );
+    final response = await _http
+        .post(
+          Uri.parse(endpoint),
+          body: <String, String>{...params, 'api_sig': apiSig, 'format': 'json'},
+        )
+        .timeout(const Duration(seconds: 10));
     return response.statusCode >= 200 && response.statusCode < 300;
   }
 }

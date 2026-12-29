@@ -17,8 +17,40 @@ class QueueScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Очередь'),
+        title: Text(
+          state.queue.isEmpty ? 'Очередь' : 'Очередь (${state.queue.length})',
+        ),
         actions: [
+          if (state.queue.isNotEmpty)
+            IconButton(
+              key: const Key('queue-clear-btn'),
+              tooltip: 'Очистить очередь',
+              onPressed: () async {
+                final confirmed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Очистить очередь?'),
+                    content: const Text(
+                      'Воспроизведение остановится, а список треков в очереди будет удалён.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(ctx).pop(false),
+                        child: const Text('Отмена'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.of(ctx).pop(true),
+                        child: const Text('Очистить'),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirmed == true) {
+                  await controller.clearQueue();
+                }
+              },
+              icon: const Icon(Icons.delete_sweep_outlined, size: 20),
+            ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: TextButton.icon(
@@ -63,6 +95,13 @@ class QueueScreen extends ConsumerWidget {
                                 'Нажмите «Микс», чтобы загрузить поток треков из всех подключённых источников без рекламы.',
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 16),
+                          FilledButton.icon(
+                            onPressed: () =>
+                                controller.loadInfiniteMix(autoPlay: true),
+                            icon: const Icon(Icons.shuffle_rounded, size: 18),
+                            label: const Text('Загрузить микс'),
                           ),
                         ],
                       ),
@@ -135,7 +174,23 @@ class QueueScreen extends ConsumerWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _SourcePill(source: track.source),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 2),
+                          IconButton(
+                            key: Key('queue-remove-$index'),
+                            tooltip: 'Убрать из очереди',
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 28,
+                              height: 28,
+                            ),
+                            padding: EdgeInsets.zero,
+                            onPressed: () => controller.removeFromQueue(index),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: tokens.textSecondary,
+                            ),
+                          ),
                           ReorderableDragStartListener(
                             index: index,
                             child: Padding(

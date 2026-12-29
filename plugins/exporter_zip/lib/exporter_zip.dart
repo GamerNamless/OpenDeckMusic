@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:opendeck_kernel/kernel.dart';
@@ -68,7 +69,7 @@ class ZipExporterService implements ExporterService {
       archive.addFile(ArchiveFile('cache/$safeBase', bytes.length, bytes));
     }
 
-    final zipBytes = ZipEncoder().encode(archive);
+    final zipBytes = await Isolate.run(() => ZipEncoder().encode(archive));
     final stamp = now
         .toIso8601String()
         .replaceAll(':', '-')
@@ -90,7 +91,9 @@ class ZipExporterService implements ExporterService {
     }
 
     final bytes = await zipFile.readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes, verify: true);
+    final archive = await Isolate.run(
+      () => ZipDecoder().decodeBytes(bytes, verify: true),
+    );
 
     Map<String, dynamic>? manifest;
     List<Map<String, dynamic>> tracks = const [];

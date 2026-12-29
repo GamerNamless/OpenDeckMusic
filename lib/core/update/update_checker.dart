@@ -69,6 +69,9 @@ class UpdateCheckResult {
     this.releaseNotes,
     this.downloadUrl,
     this.releasePageUrl,
+    this.assetName,
+    this.assetSizeBytes,
+    this.expectedSha256,
     this.message,
   });
 
@@ -78,7 +81,37 @@ class UpdateCheckResult {
   final String? releaseNotes;
   final Uri? downloadUrl;
   final Uri? releasePageUrl;
+  final String? assetName;
+  final int? assetSizeBytes;
+  final String? expectedSha256;
   final String? message;
+
+  bool get hasDirectBinaryAsset {
+    final name = (assetName ?? downloadUrl?.pathSegments.lastOrNull ?? '')
+        .toLowerCase();
+    return name.endsWith('.apk') ||
+        name.endsWith('.zip') ||
+        name.endsWith('.exe') ||
+        name.endsWith('.msix') ||
+        name.endsWith('.dmg') ||
+        name.endsWith('.appimage') ||
+        name.endsWith('.deb') ||
+        name.endsWith('.tar.gz');
+  }
+}
+
+class _SelectedAsset {
+  const _SelectedAsset({
+    required this.uri,
+    this.name,
+    this.sizeBytes,
+    this.sha256,
+  });
+
+  final Uri uri;
+  final String? name;
+  final int? sizeBytes;
+  final String? sha256;
 }
 
 /// Non-blocking asynchronous update checker backed by GitHub Releases API
@@ -96,8 +129,8 @@ class UpdateChecker {
   static const currentAppVersion = AppVersion(
     major: 1,
     minor: 8,
-    patch: 1,
-    buildNumber: 26,
+    patch: 2,
+    buildNumber: 27,
   );
 
   final String repositorySlug;
@@ -157,7 +190,7 @@ class UpdateChecker {
       final notes = json['body'] as String?;
 
       if (latest > currentVersion) {
-        final downloadUri = _pickPlatformAssetUrl(
+        final selected = _pickPlatformAsset(
           json['assets'] as List? ?? const [],
           releasePage,
         );
@@ -169,8 +202,11 @@ class UpdateChecker {
           currentVersion: currentVersion,
           latestVersion: latest,
           releaseNotes: notes,
-          downloadUrl: downloadUri,
+          downloadUrl: selected?.uri,
           releasePageUrl: releasePage,
+          assetName: selected?.name,
+          assetSizeBytes: selected?.sizeBytes,
+          expectedSha256: selected?.sha256,
           message: msg,
         );
       }
@@ -213,9 +249,10 @@ class UpdateChecker {
     }
   }
 
-  Uri? _pickPlatformAssetUrl(List<dynamic> assets, Uri? fallback) {
+  _SelectedAsset? _pickPlatformAsset(List<dynamic> assets, Uri? fallback) {
     if (_platform == TargetPlatform.iOS) {
-      return iosAppStoreUrl ?? fallback;
+      final iosUri = iosAppStoreUrl ?? fallback;
+      return iosUri != null ? _SelectedAsset(uri: iosUri) : null;
     }
 
     final preferredExtensions = switch (_platform) {
@@ -225,17 +262,62 @@ class UpdateChecker {
       TargetPlatform.linux => const ['.appimage', '.tar.gz', '.deb'],
       _ => const <String>[],
     };
+    final platformHints = switch (_platform) {
+      TargetPlatform.android => const ['android'],
+      TargetPlatform.windows => const ['windows', 'win64', 'win'],
+      TargetPlatform.macOS => const ['macos', 'darwin', 'osx'],
+      TargetPlatform.linux => const ['linux'],
+      _ => const <String>[],
+    };
 
+    _SelectedAsset? parseAsset(Map<String, dynamic> asset) {
+      final url = asset['browser_download_url'] as String?;
+      final uri = url != null && url.isNotEmpty ? Uri.tryParse(url) : null;
+      if (uri == null) return null;
+      final name = asset['name'] as String?;
+      final sizeRaw = asset['size'];
+      final sizeBytes = sizeRaw is int
+          ? sizeRaw
+          : (sizeRaw is num ? sizeRaw.toInt() : null);
+      final digestRaw = (asset['digest'] as String?)?.trim();
+      String? sha256;
+      if (digestRaw != null && digestRaw.toLowerCase().startsWith('sha256:')) {
+        final candidate = digestRaw.substring(7).trim().toLowerCase();
+        if (RegExp(r'^[0-9a-f]{64}$').hasMatch(candidate)) {
+          sha256 = candidate;
+        }
+      }
+      return _SelectedAsset(
+        uri: uri,
+        name: name,
+        sizeBytes: sizeBytes,
+        sha256: sha256,
+      );
+    }
+
+    final assetList = assets.whereType<Map<String, dynamic>>().toList();
+    // Pass 1: match both platform name hint AND preferred extension (avoids
+    // macOS matching Windows .zip when both are present).
     for (final ext in preferredExtensions) {
-      for (final asset in assets.whereType<Map<String, dynamic>>()) {
+      for (final asset in assetList) {
         final name = ((asset['name'] as String?) ?? '').toLowerCase();
-        final url = asset['browser_download_url'] as String?;
-        if (name.endsWith(ext) && url != null && url.isNotEmpty) {
-          return Uri.tryParse(url);
+        if (name.endsWith(ext) && platformHints.any(name.contains)) {
+          final parsed = parseAsset(asset);
+          if (parsed != null) return parsed;
         }
       }
     }
-    return fallback;
+    // Pass 2: fallback to extension-only for custom release asset names.
+    for (final ext in preferredExtensions) {
+      for (final asset in assetList) {
+        final name = ((asset['name'] as String?) ?? '').toLowerCase();
+        if (name.endsWith(ext)) {
+          final parsed = parseAsset(asset);
+          if (parsed != null) return parsed;
+        }
+      }
+    }
+    return fallback != null ? _SelectedAsset(uri: fallback) : null;
   }
 }
 

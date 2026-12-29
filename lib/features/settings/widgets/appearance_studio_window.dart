@@ -7,12 +7,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../core/logging/app_logger.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../shared/widgets/opendeck_logo.dart';
+import '../../../shared/widgets/smooth_animations.dart';
 import 'color_wheel_picker.dart';
 import 'interface_tuning_controls.dart';
 
 /// Opens the dedicated, spacious Appearance Studio in its own window/dialog
-/// on Desktop (with split-screen live preview) or as a dedicated full-screen
-/// studio page on Android/iOS.
+/// on Desktop (with split-screen live mini-app preview) or as a dedicated
+/// full-screen studio page on Android/iOS.
 Future<void> openAppearanceStudioWindow(BuildContext context) {
   final isWide = MediaQuery.sizeOf(context).width >= 820;
   if (isWide) {
@@ -44,21 +46,44 @@ class _AppearanceStudioShell extends ConsumerStatefulWidget {
       _AppearanceStudioShellState();
 }
 
-class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabCtrl;
+class _AppearanceStudioShellState
+    extends ConsumerState<_AppearanceStudioShell> {
+  int _selectedTab = 0;
   String? _statusMessage;
+  late final AppearanceSettings _initialSnapshot;
+
+  static const _tabs = <SlidingTabItem>[
+    SlidingTabItem(
+      label: 'Стили',
+      icon: Icons.auto_awesome_rounded,
+      badgeText: '',
+    ),
+    SlidingTabItem(
+      label: 'Палитра',
+      icon: Icons.color_lens_outlined,
+      badgeText: '',
+    ),
+    SlidingTabItem(
+      label: 'Плеер',
+      icon: Icons.album_outlined,
+      badgeText: '',
+    ),
+    SlidingTabItem(
+      label: 'Макет',
+      icon: Icons.dashboard_customize_outlined,
+      badgeText: '',
+    ),
+    SlidingTabItem(
+      label: 'Шрифты',
+      icon: Icons.text_fields_rounded,
+      badgeText: '',
+    ),
+  ];
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 5, vsync: this);
-  }
-
-  @override
-  void dispose() {
-    _tabCtrl.dispose();
-    super.dispose();
+    _initialSnapshot = ref.read(appearanceProvider);
   }
 
   Future<void> _saveCurrentStyle(AppearanceSettings current) async {
@@ -184,32 +209,41 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
     final appearance = ref.watch(appearanceProvider);
     final notifier = ref.read(appearanceProvider.notifier);
     final savedStyles = ref.watch(savedStylesProvider);
+    final hasChanges =
+        appearance.accentColor != _initialSnapshot.accentColor ||
+        appearance.secondaryColor != _initialSnapshot.secondaryColor ||
+        appearance.backgroundStyle != _initialSnapshot.backgroundStyle ||
+        appearance.surfaceStyle != _initialSnapshot.surfaceStyle ||
+        appearance.miniPlayerStyle != _initialSnapshot.miniPlayerStyle ||
+        appearance.cardRadius != _initialSnapshot.cardRadius ||
+        appearance.buttonRadius != _initialSnapshot.buttonRadius ||
+        appearance.coverShape != _initialSnapshot.coverShape ||
+        appearance.uiScaleFactor != _initialSnapshot.uiScaleFactor ||
+        appearance.glowIntensity != _initialSnapshot.glowIntensity ||
+        appearance.customCanvasColor != _initialSnapshot.customCanvasColor;
 
-    final tabsBar = TabBar(
-      controller: _tabCtrl,
-      isScrollable: true,
-      tabAlignment: TabAlignment.start,
-      tabs: const [
-        Tab(icon: Icon(Icons.auto_awesome_rounded, size: 17), text: 'Стили'),
-        Tab(icon: Icon(Icons.color_lens_outlined, size: 17), text: 'Палитра'),
-        Tab(icon: Icon(Icons.album_outlined, size: 17), text: 'Плеер'),
-        Tab(
-          icon: Icon(Icons.dashboard_customize_outlined, size: 17),
-          text: 'Геометрия',
+    final tabsBar = Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: widget.isDialog ? 560 : 480,
+          child: AnimatedSlidingTabs(
+            items: _tabs,
+            selectedIndex: _selectedTab,
+            onSelected: (index) => setState(() => _selectedTab = index),
+          ),
         ),
-        Tab(
-          icon: Icon(Icons.text_fields_rounded, size: 17),
-          text: 'Шрифты и UI',
-        ),
-      ],
+      ),
     );
 
-    final tabViews = TabBarView(
-      controller: _tabCtrl,
-      children: [
-        // TAB 1: Styles Gallery
-        ListView(
-          padding: const EdgeInsets.all(16),
+    final activePage = SmoothEntrance(
+      key: ValueKey<int>(_selectedTab),
+      duration: const Duration(milliseconds: 170),
+      slideY: 4,
+      child: switch (_selectedTab) {
+        0 => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           children: [
             Wrap(
               spacing: 10,
@@ -221,7 +255,9 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                     isActive:
                         style.settings.accentColor == appearance.accentColor &&
                         style.settings.customCanvasColor ==
-                            appearance.customCanvasColor,
+                            appearance.customCanvasColor &&
+                        style.settings.backgroundStyle ==
+                            appearance.backgroundStyle,
                     onApply: () {
                       notifier.applySettings(style.settings);
                       setState(
@@ -244,27 +280,25 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               children: [
                 FilledButton.icon(
                   onPressed: () => _saveCurrentStyle(appearance),
-                  icon: const Icon(Icons.bookmark_add_outlined, size: 18),
-                  label: const Text('Сохранить текущий стиль'),
+                  icon: const Icon(Icons.bookmark_add_outlined, size: 17),
+                  label: const Text('Сохранить стиль'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _exportJson,
-                  icon: const Icon(Icons.ios_share_rounded, size: 17),
+                  icon: const Icon(Icons.ios_share_rounded, size: 16),
                   label: const Text('Экспорт JSON'),
                 ),
                 OutlinedButton.icon(
                   onPressed: _importJson,
-                  icon: const Icon(Icons.file_download_outlined, size: 17),
-                  label: const Text('Загрузить JSON'),
+                  icon: const Icon(Icons.file_download_outlined, size: 16),
+                  label: const Text('Импорт JSON'),
                 ),
               ],
             ),
           ],
         ),
-
-        // TAB 2: Full Palette & Circular HSV Wheel (No AMOLED!)
-        ListView(
-          padding: const EdgeInsets.all(16),
+        1 => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           children: [
             Text(
               'Быстрые палитры',
@@ -272,14 +306,20 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
             ),
             const SizedBox(height: 8),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 6,
+              runSpacing: 6,
               children: [
                 for (final preset in AccentPreset.presets)
                   ChoiceChip(
-                    avatar: CircleAvatar(
-                      radius: 8,
-                      backgroundColor: preset.primary,
+                    avatar: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [preset.primary, preset.secondary],
+                        ),
+                      ),
                     ),
                     label: Text(preset.name),
                     selected: appearance.accentId == preset.id,
@@ -287,12 +327,12 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                   ),
               ],
             ),
-            const Divider(height: 28),
+            const Divider(height: 24),
             Text(
-              'Круговой выбор цвета (HSV) для каждого элемента',
+              'Цветовой круг (HSV)',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -355,7 +395,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                 }),
               ],
             ),
-            const Divider(height: 28),
+            const Divider(height: 24),
             _sliderRow(
               label: 'Мягкое свечение (Glow)',
               valueLabel: '${(appearance.glowIntensity * 100).round()}%',
@@ -365,7 +405,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               onChanged: notifier.setGlowIntensity,
             ),
             _sliderRow(
-              label: 'Прозрачность стеклянных панелей',
+              label: 'Прозрачность панелей',
               valueLabel: '${(appearance.glassOpacity * 100).round()}%',
               value: appearance.glassOpacity,
               min: 0.45,
@@ -375,16 +415,13 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Фоновый градиент (Ambient Glow)'),
-              subtitle: const Text('Мягкая подсветка в верхней части окна'),
               value: appearance.ambientGradient,
               onChanged: notifier.setAmbientGradient,
             ),
           ],
         ),
-
-        // TAB 3: Player & Cover Customization (No beat visualizer)
-        ListView(
-          padding: const EdgeInsets.all(16),
+        2 => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           children: [
             Text(
               'Форма обложки',
@@ -403,7 +440,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                   ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _sliderRow(
               label: 'Размер обложки в плеере',
               valueLabel: '${appearance.coverSize.round()} px',
@@ -420,7 +457,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               max: 76,
               onChanged: notifier.setMiniPlayerHeight,
             ),
-            const Divider(height: 24),
+            const Divider(height: 20),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Бейджи в углу плеера (Источник, BPM, Год)'),
@@ -435,11 +472,11 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
             ),
           ],
         ),
-
-        // TAB 4: Geometry & Layout
-        ListView(
-          padding: const EdgeInsets.all(16),
+        3 => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           children: [
+            const InterfaceTuningControls(),
+            const SizedBox(height: 14),
             Text(
               'Плотность списков',
               style: Theme.of(context).textTheme.titleMedium,
@@ -454,7 +491,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               selected: {appearance.density},
               onSelectionChanged: (s) => notifier.setDensity(s.first),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             _sliderRow(
               label: 'Скругление карточек',
               valueLabel: '${appearance.cardRadius.round()} px',
@@ -481,6 +518,14 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               onChanged: notifier.setBorderWidth,
             ),
             _sliderRow(
+              label: 'Видимость рамок',
+              valueLabel: '${(appearance.borderOpacity * 100).round()}%',
+              value: appearance.borderOpacity,
+              min: 0.0,
+              max: 1.0,
+              onChanged: notifier.setBorderOpacity,
+            ),
+            _sliderRow(
               label: 'Ширина боковой панели (ПК)',
               valueLabel: '${appearance.sidebarWidth.round()} px',
               value: appearance.sidebarWidth,
@@ -488,22 +533,10 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               max: 244,
               onChanged: notifier.setSidebarWidth,
             ),
-            _sliderRow(
-              label: 'Видимость рамок и разделителей',
-              valueLabel: '${(appearance.borderOpacity * 100).round()}%',
-              value: appearance.borderOpacity,
-              min: 0.0,
-              max: 1.0,
-              onChanged: notifier.setBorderOpacity,
-            ),
-            const SizedBox(height: 12),
-            const InterfaceTuningControls(),
           ],
         ),
-
-        // TAB 5: Typography & Motion
-        ListView(
-          padding: const EdgeInsets.all(16),
+        _ => ListView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
           children: [
             Text(
               'Масштаб интерфейса',
@@ -529,7 +562,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               onChanged: notifier.setUiScaleFactor,
             ),
             _sliderRow(
-              label: 'Скорость и выразительность анимаций',
+              label: 'Скорость анимаций',
               valueLabel: appearance.animationScale < 0.1
                   ? 'Выкл'
                   : '${(appearance.animationScale * 100).round()}%',
@@ -538,7 +571,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
               max: 1.6,
               onChanged: notifier.setAnimationScale,
             ),
-            const Divider(height: 24),
+            const Divider(height: 20),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Показывать #теги под треками в медиатеке'),
@@ -547,7 +580,7 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
             ),
           ],
         ),
-      ],
+      },
     );
 
     final livePreviewPane = _StudioLivePreview(
@@ -557,12 +590,12 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
 
     if (widget.isDialog) {
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 700),
+        constraints: const BoxConstraints(maxWidth: 1100, maxHeight: 720),
         child: Material(
           color: tokens.canvas,
           elevation: 24,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(22),
             side: BorderSide(color: tokens.borderSubtle, width: 1.2),
           ),
           clipBehavior: Clip.antiAlias,
@@ -591,7 +624,8 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                                 ?.copyWith(fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            _statusMessage ?? 'Все изменения применяются мгновенно в реальном времени',
+                            _statusMessage ??
+                                'Изменения применяются мгновенно в реальном времени',
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
                                   color: _statusMessage != null
@@ -602,19 +636,33 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                         ],
                       ),
                     ),
+                    if (hasChanges) ...[
+                      TextButton.icon(
+                        key: const Key('appearance-studio-undo-btn'),
+                        onPressed: () {
+                          notifier.applySettings(_initialSnapshot);
+                          setState(
+                            () => _statusMessage = 'Изменения отменены.',
+                          );
+                        },
+                        icon: const Icon(Icons.undo_rounded, size: 17),
+                        label: const Text('Отменить'),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     TextButton.icon(
                       onPressed: () {
                         notifier.resetDefaults();
                         setState(
                           () => _statusMessage =
-                              'Настройки сброшены по умолчанию.',
+                              'Возвращён стиль по умолчанию (OpenDeck Неон).',
                         );
                       },
                       icon: const Icon(Icons.restart_alt_rounded, size: 17),
                       label: const Text('Сброс'),
                     ),
                     const SizedBox(width: 6),
-                    FilledButton.tonal(
+                    FilledButton(
                       onPressed: () => Navigator.of(context).pop(),
                       child: const Text('Готово'),
                     ),
@@ -627,20 +675,17 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                     Expanded(
                       flex: 6,
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Container(
-                            color: tokens.surface.withValues(alpha: 0.6),
-                            child: tabsBar,
-                          ),
-                          Expanded(child: tabViews),
+                          tabsBar,
+                          Expanded(child: activePage),
                         ],
                       ),
                     ),
                     VerticalDivider(width: 1, color: tokens.borderSubtle),
                     Expanded(
                       flex: 4,
-                      child: Container(
-                        color: tokens.canvas,
+                      child: Padding(
                         padding: const EdgeInsets.all(16),
                         child: livePreviewPane,
                       ),
@@ -661,23 +706,28 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
           key: Key('appearance-studio-title'),
         ),
         actions: [
+          if (hasChanges)
+            IconButton(
+              tooltip: 'Отменить изменения',
+              onPressed: () {
+                notifier.applySettings(_initialSnapshot);
+                setState(() => _statusMessage = 'Изменения отменены.');
+              },
+              icon: const Icon(Icons.undo_rounded),
+            ),
           IconButton(
             tooltip: 'Сброс',
             onPressed: notifier.resetDefaults,
             icon: const Icon(Icons.restart_alt_rounded),
           ),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(48),
-          child: tabsBar,
-        ),
       ),
       body: Column(
         children: [
           SizedBox(
-            height: 200,
+            height: 196,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
               child: livePreviewPane,
             ),
           ),
@@ -690,8 +740,8 @@ class _AppearanceStudioShellState extends ConsumerState<_AppearanceStudioShell>
                     ?.copyWith(color: tokens.accentSecondary),
               ),
             ),
-          const Divider(height: 1),
-          Expanded(child: tabViews),
+          tabsBar,
+          Expanded(child: activePage),
         ],
       ),
     );
@@ -757,9 +807,21 @@ class _StudioLivePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final surfaceColor = switch (appearance.surfaceStyle) {
+      AppSurfaceStyle.outline => Colors.transparent,
+      AppSurfaceStyle.glass => tokens.surface.withValues(
+        alpha: appearance.glassOpacity.clamp(0.55, 0.96),
+      ),
+      AppSurfaceStyle.solid => tokens.surface,
+    };
+
+    final borderColor = appearance.surfaceStyle == AppSurfaceStyle.outline
+        ? tokens.accent.withValues(alpha: 0.45)
+        : tokens.borderSubtle.withValues(alpha: tokens.borderOpacity);
+
     return Container(
       decoration: BoxDecoration(
-        color: tokens.surface,
+        color: tokens.canvas,
         borderRadius: BorderRadius.circular(tokens.cardRadius),
         border: Border.all(
           color: tokens.borderSubtle.withValues(alpha: tokens.borderOpacity),
@@ -768,145 +830,250 @@ class _StudioLivePreview extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
-        alignment: Alignment.center,
+        fit: StackFit.expand,
         children: [
-          if (appearance.ambientGradient)
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(0, -0.35),
-                    radius: 1.0,
-                    colors: [
-                      tokens.accent.withValues(
-                        alpha: (0.16 * tokens.glowIntensity).clamp(0.0, 0.30),
-                      ),
-                      tokens.accentSecondary.withValues(
-                        alpha: (0.08 * tokens.glowIntensity).clamp(0.0, 0.16),
-                      ),
-                      Colors.transparent,
-                    ],
-                  ),
+          if (appearance.ambientGradient &&
+              appearance.backgroundStyle != AppBackgroundStyle.solid)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: const Alignment(-0.4, -0.5),
+                  radius: 1.15,
+                  colors: [
+                    tokens.accent.withValues(
+                      alpha: (0.20 * tokens.glowIntensity).clamp(0.0, 0.34),
+                    ),
+                    tokens.accentSecondary.withValues(
+                      alpha: (0.10 * tokens.glowIntensity).clamp(0.0, 0.18),
+                    ),
+                    Colors.transparent,
+                  ],
                 ),
               ),
             ),
           LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxHeight < 230;
-              final miniCover = compact ? 92.0 : 148.0;
-              return SingleChildScrollView(
+              final miniCover = compact ? 74.0 : 126.0;
+              return Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (!compact) ...[
-                      Row(
-                        children: [
-                          Text(
-                            'Живой предпросмотр',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          const Spacer(),
-                          if (appearance.showPlayerBadges)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.accent.withValues(alpha: 0.18),
-                                borderRadius: BorderRadius.circular(
-                                  tokens.buttonRadius,
-                                ),
-                              ),
-                              child: Text(
-                                '128 BPM',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: tokens.accent,
-                                ),
+                    // Mini Top Bar
+                    Row(
+                      children: [
+                        const OpenDeckLogo(size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Предпросмотр',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        if (appearance.showPlayerBadges)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.accent.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(
+                                tokens.buttonRadius,
                               ),
                             ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    Container(
-                      width: miniCover,
-                      height: miniCover,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(
-                          switch (appearance.coverShape) {
-                            CoverArtShape.circle => 999,
-                            CoverArtShape.square => 6,
-                            CoverArtShape.rounded => 16,
-                          },
+                            child: Text(
+                              '128 BPM',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.accent,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: Center(
+                        child: Container(
+                          width: double.infinity,
+                          padding: EdgeInsets.all(compact ? 8 : 14),
+                          decoration: BoxDecoration(
+                            color: surfaceColor,
+                            borderRadius: BorderRadius.circular(
+                              tokens.cardRadius,
+                            ),
+                            border: Border.all(
+                              color: borderColor,
+                              width: appearance.borderWidth,
+                            ),
+                          ),
+                          child: compact
+                              ? Row(
+                                  children: [
+                                    _previewCover(miniCover),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Midnight Synthwave',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
+                                          Text(
+                                            'OpenDeck Preview',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(
+                                              context,
+                                            ).textTheme.bodySmall,
+                                          ),
+                                          if (appearance.showTrackTags)
+                                            Text(
+                                              '#synthwave  #night',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                color: tokens.accent,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    _previewPlayCircle(34),
+                                  ],
+                                )
+                              : SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _previewCover(miniCover),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        'Midnight Synthwave',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      Text(
+                                        'OpenDeck Preview',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                      if (appearance.showTrackTags) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '#synthwave  #night  #drive',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: tokens.accent,
+                                          ),
+                                        ),
+                                      ],
+                                      const SizedBox(height: 12),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Icon(
+                                            Icons.skip_previous_rounded,
+                                            color: tokens.textPrimary,
+                                          ),
+                                          const SizedBox(width: 12),
+                                          _previewPlayCircle(42),
+                                          const SizedBox(width: 12),
+                                          Icon(
+                                            Icons.skip_next_rounded,
+                                            color: tokens.textPrimary,
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
                         ),
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            tokens.accent.withValues(alpha: 0.78),
-                            tokens.accentSecondary.withValues(alpha: 0.78),
-                          ],
-                        ),
-                        border: Border.all(
-                          color: tokens.accent.withValues(alpha: 0.65),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.music_note_rounded,
-                        size: 42,
-                        color: Colors.white,
                       ),
                     ),
                     if (!compact) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'Midnight Synthwave',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      Text(
-                        'OpenDeck Preview',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (appearance.showTrackTags) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          '#synthwave  #night  #drive',
-                          style: TextStyle(fontSize: 11, color: tokens.accent),
+                      const SizedBox(height: 10),
+                      // Mini-player preview reflecting MiniPlayerStyle
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
                         ),
-                      ],
-                      const SizedBox(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.skip_previous_rounded,
-                            color: tokens.textPrimary,
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceElevated.withValues(alpha: 0.90),
+                          borderRadius: BorderRadius.circular(
+                            appearance.miniPlayerStyle ==
+                                    MiniPlayerStyle.floating
+                                ? (tokens.cardRadius * 0.85).clamp(10, 20)
+                                : 4,
                           ),
-                          const SizedBox(width: 12),
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: tokens.accent,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.pause_rounded,
-                              color: Colors.black,
+                          border: Border.all(
+                            color: tokens.borderSubtle.withValues(
+                              alpha: tokens.borderOpacity,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Icon(
-                            Icons.skip_next_rounded,
-                            color: tokens.textPrimary,
-                          ),
-                        ],
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(6),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    tokens.accent,
+                                    tokens.accentSecondary,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Container(
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  color: tokens.borderSubtle,
+                                ),
+                                child: FractionallySizedBox(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: 0.56,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      color: tokens.accent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              appearance.miniPlayerStyle.label,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ],
@@ -918,6 +1085,43 @@ class _StudioLivePreview extends StatelessWidget {
       ),
     );
   }
+
+  Widget _previewCover(double size) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(
+        switch (appearance.coverShape) {
+          CoverArtShape.circle => 999,
+          CoverArtShape.square => 6,
+          CoverArtShape.rounded => 16,
+        },
+      ),
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          tokens.accent.withValues(alpha: 0.85),
+          tokens.accentSecondary.withValues(alpha: 0.85),
+        ],
+      ),
+    ),
+    child: const Icon(Icons.music_note_rounded, size: 34, color: Colors.white),
+  );
+
+  Widget _previewPlayCircle(double size) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: tokens.accent,
+      borderRadius: BorderRadius.circular(tokens.buttonRadius.clamp(8, 999)),
+    ),
+    child: Icon(
+      Icons.pause_rounded,
+      color: const Color(0xFF0E0F12),
+      size: size * 0.54,
+    ),
+  );
 }
 
 class _StudioStyleCard extends StatelessWidget {
@@ -937,65 +1141,74 @@ class _StudioStyleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = style.settings;
     final bg = s.customCanvasColor ?? const Color(0xFF0E0F12);
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onApply,
-      child: Container(
-        width: 162,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: isActive ? s.accentColor : Colors.white12,
-            width: isActive ? 2 : 1,
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onApply,
+        child: Container(
+          width: 158,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isActive ? s.accentColor : Colors.white12,
+              width: isActive ? 2 : 1,
+            ),
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [s.accentColor, s.secondaryColor],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: [s.accentColor, s.secondaryColor],
+                      ),
                     ),
                   ),
-                ),
-                const Spacer(),
-                if (onDelete != null)
-                  GestureDetector(
-                    onTap: onDelete,
-                    child: const Icon(
-                      Icons.delete_outline_rounded,
+                  const Spacer(),
+                  if (isActive)
+                    Icon(
+                      Icons.check_circle_rounded,
                       size: 16,
-                      color: Colors.white54,
+                      color: s.accentColor,
+                    )
+                  else if (onDelete != null)
+                    GestureDetector(
+                      onTap: onDelete,
+                      child: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 16,
+                        color: Colors.white54,
+                      ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              style.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 12.5,
+                ],
               ),
-            ),
-            Text(
-              s.coverShape.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Colors.white60, fontSize: 10.5),
-            ),
-          ],
+              const SizedBox(height: 10),
+              Text(
+                style.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
+                ),
+              ),
+              Text(
+                '${s.backgroundStyle.label} • ${s.surfaceStyle.label}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+              ),
+            ],
+          ),
         ),
       ),
     );

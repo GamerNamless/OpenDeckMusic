@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -63,10 +65,39 @@ class _FallbackDartBpmService implements BpmAnalyzerService {
   }
 
   @override
-  double analyzeFileBpm(String filePath) => 0.0;
+  double analyzeFileBpm(String filePath) {
+    if (!filePath.toLowerCase().endsWith('.wav')) return 0.0;
+    try {
+      final bytes = File(filePath).readAsBytesSync();
+      if (bytes.length < 44) return 0.0;
+      final bd = ByteData.sublistView(bytes);
+      final channels = bd.getUint16(22, Endian.little);
+      final sampleRate = bd.getUint32(24, Endian.little);
+      final bitsPerSample = bd.getUint16(34, Endian.little);
+      if (channels <= 0 || sampleRate <= 0 || bitsPerSample != 16) return 0.0;
+      final maxSamples = math.min(
+        (bytes.length - 44) ~/ (2 * channels),
+        sampleRate * 30,
+      );
+      if (maxSamples < 2048) return 0.0;
+      final pcm = Float32List(maxSamples);
+      for (var i = 0; i < maxSamples; i++) {
+        var sum = 0.0;
+        for (var ch = 0; ch < channels; ch++) {
+          final offset = 44 + (i * channels + ch) * 2;
+          sum += bd.getInt16(offset, Endian.little) / 32768.0;
+        }
+        pcm[i] = sum / channels;
+      }
+      return analyzeBpm(pcm, sampleRate);
+    } catch (_) {
+      return 0.0;
+    }
+  }
 
   @override
-  Future<double> analyzeFileBpmAsync(String filePath) async => 0.0;
+  Future<double> analyzeFileBpmAsync(String filePath) =>
+      Isolate.run(() => analyzeFileBpm(filePath));
 
   @override
   bool detectSilence(Float32List pcm, {double thresholdDb = -50.0}) {
@@ -105,9 +136,13 @@ class DspBpmPlugin implements Plugin {
     try {
       final engine =
           _injectedEngine ?? RustAudioEngine.open(libraryPath: libraryPath);
-      ctx.provide<BpmAnalyzerService>(serviceName, _RustBpmService(engine));
+      ctx.effect(() {
+        ctx.provide<BpmAnalyzerService>(serviceName, _RustBpmService(engine));
+      });
     } catch (_) {
-      ctx.provide<BpmAnalyzerService>(serviceName, _FallbackDartBpmService());
+      ctx.effect(() {
+        ctx.provide<BpmAnalyzerService>(serviceName, _FallbackDartBpmService());
+      });
     }
   }
 

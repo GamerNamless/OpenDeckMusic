@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="opendeck_cache_updates" path="opendeck_updates/" />
+    <cache-path name="opendeck_cache_root" path="." />
+    <external-cache-path name="opendeck_ext_cache_updates" path="opendeck_updates/" />
+    <files-path name="opendeck_files_updates" path="opendeck_updates/" />
+</paths>

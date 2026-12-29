@@ -550,6 +550,59 @@ class PlayerController extends Notifier<PlayerUiState> {
     );
   }
 
+  /// Removes the track at [index] from the queue while keeping history and
+  /// [currentIndex] consistent.
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= state.queue.length) return;
+    final updated = List<Track>.from(state.queue)..removeAt(index);
+    if (updated.isEmpty) {
+      _backHistory.clear();
+      _forwardHistory.clear();
+      state = state.copyWith(
+        queue: const <Track>[],
+        currentIndex: -1,
+        position: Duration.zero,
+        duration: Duration.zero,
+      );
+      return;
+    }
+
+    int remap(int i) => i > index ? i - 1 : i;
+    _backHistory
+      ..removeWhere((i) => i == index)
+      ..setAll(0, _backHistory.map(remap));
+    _forwardHistory
+      ..removeWhere((i) => i == index)
+      ..setAll(0, _forwardHistory.map(remap));
+
+    final nextCurrent = switch (state.currentIndex) {
+      final c when c < 0 => -1,
+      final c when c == index => c.clamp(0, updated.length - 1),
+      final c when c > index => c - 1,
+      final c => c,
+    };
+
+    state = state.copyWith(
+      queue: List<Track>.unmodifiable(updated),
+      currentIndex: nextCurrent,
+    );
+  }
+
+  /// Stops playback and clears all queued tracks.
+  Future<void> clearQueue() async {
+    _backHistory.clear();
+    _forwardHistory.clear();
+    await _boundPlayer?.stop();
+    state = state.copyWith(
+      queue: const <Track>[],
+      currentIndex: -1,
+      status: PlaybackStatus.idle,
+      position: Duration.zero,
+      duration: Duration.zero,
+      clearError: true,
+    );
+  }
+
   Future<void> playAt(int index, {bool recordHistory = true}) async {
     if (index < 0 || index >= state.queue.length) return;
     if (recordHistory &&

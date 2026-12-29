@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_kernel/kernel.dart';
 import 'package:opendeck_music/core/update/system_update_plugin.dart';
 import 'package:opendeck_music/core/update/update_checker.dart';
+import 'package:opendeck_music/core/update/update_installer.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_dsp_bpm/dsp_bpm.dart';
 import 'package:opendeck_plugin_dsp_visualizer/dsp_visualizer.dart';
@@ -211,6 +214,28 @@ void main() {
       final iosRes = await iosChecker.checkForUpdates();
       expect(iosRes.status, UpdateStatus.updateAvailable);
       expect(iosRes.downloadUrl.toString(), contains('apps.apple.com'));
+
+      final multiZipPayload = jsonEncode({
+        'tag_name': 'v1.8.1',
+        'assets': [
+          {
+            'name': 'OpenDeckMusic-v1.8.1-Windows-x64.zip',
+            'browser_download_url': 'https://example.com/win.zip',
+          },
+          {
+            'name': 'OpenDeckMusic-v1.8.1-macOS.zip',
+            'browser_download_url': 'https://example.com/mac.zip',
+          },
+        ],
+      });
+      final macChecker = UpdateChecker(
+        repositorySlug: 'GamerNamless/OpenDeckMusic',
+        currentVersion: const AppVersion(major: 1, minor: 8, patch: 0),
+        platformOverride: TargetPlatform.macOS,
+        httpClient: MockClient((_) async => http.Response(multiZipPayload, 200)),
+      );
+      final macRes = await macChecker.checkForUpdates();
+      expect(macRes.downloadUrl.toString(), 'https://example.com/mac.zip');
     });
 
     test('reports upToDate when already on latest and falls back gracefully on timeout/offline',
@@ -282,6 +307,141 @@ void main() {
       await manager.unmount(SystemUpdatePlugin.pluginId);
       expect(manager.rootContext.has(SystemUpdatePlugin.serviceName), isFalse);
       await manager.disposeAll();
+    });
+
+    test('UpdateChecker parses asset name, size, and sha256 digest', () async {
+      final digest = 'a' * 64;
+      final checker = UpdateChecker(
+        repositorySlug: 'GamerNamless/OpenDeckMusic',
+        currentVersion: const AppVersion(major: 1, minor: 8, patch: 0),
+        platformOverride: TargetPlatform.android,
+        httpClient: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'tag_name': 'v1.9.0',
+              'assets': [
+                {
+                  'name': 'OpenDeckMusic-1.9.0-Android.apk',
+                  'size': 123456,
+                  'digest': 'sha256:$digest',
+                  'browser_download_url': 'https://example.com/1.9.0.apk',
+                },
+              ],
+            }),
+            200,
+          ),
+        ),
+      );
+
+      final res = await checker.checkForUpdates();
+      expect(res.assetName, 'OpenDeckMusic-1.9.0-Android.apk');
+      expect(res.assetSizeBytes, 123456);
+      expect(res.expectedSha256, digest);
+      expect(res.hasDirectBinaryAsset, isTrue);
+    });
+
+    test('UpdateInstaller downloads binary with progress, verifies SHA-256, and rejects HTML or mismatch', () async {
+      final tempDir = Directory.systemTemp.createTempSync('opendeck_upd_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      final payload = utf8.encode('FAKE-APK-BINARY-PAYLOAD-FOR-TEST');
+      final validSha = sha256.convert(payload).toString();
+      File? installedFile;
+      final states = <UpdateInstallState>[];
+
+      final installer = UpdateInstaller(
+        updatesDirectoryProvider: () async => tempDir,
+        httpClientFactory: () => MockClient.streaming((req, body) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.fromIterable([payload.sublist(0, 12), payload.sublist(12)]),
+            200,
+            contentLength: payload.length,
+            headers: const {'content-type': 'application/vnd.android.package-archive'},
+          );
+        }),
+        installHandler: (file, update) async {
+          installedFile = file;
+          return UpdateInstallState(
+            stage: UpdateInstallStage.readyToOpen,
+            version: update.latestVersion?.toString(),
+            downloadedFilePath: file.path,
+            message: 'OK',
+          );
+        },
+      );
+
+      final okUpdate = UpdateCheckResult(
+        status: UpdateStatus.updateAvailable,
+        currentVersion: const AppVersion(major: 1, minor: 8, patch: 0),
+        latestVersion: const AppVersion(major: 1, minor: 9, patch: 0),
+        assetName: 'OpenDeckMusic-1.9.0-Android.apk',
+        assetSizeBytes: payload.length,
+        expectedSha256: validSha,
+        downloadUrl: Uri.parse('https://example.com/1.9.0.apk'),
+      );
+
+      final okState = await installer.downloadAndInstall(
+        okUpdate,
+        onProgress: states.add,
+      );
+      expect(okState.stage, UpdateInstallStage.readyToOpen);
+      expect(installedFile, isNotNull);
+      expect(installedFile!.existsSync(), isTrue);
+      expect(installedFile!.readAsBytesSync(), payload);
+      expect(states.any((s) => s.stage == UpdateInstallStage.verifying), isTrue);
+
+      // Mismatched SHA-256 must fail and clean up partial file.
+      final badShaInstaller = UpdateInstaller(
+        updatesDirectoryProvider: () async => tempDir,
+        httpClientFactory: () => MockClient.streaming((req, body) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.value(payload),
+            200,
+            contentLength: payload.length,
+            headers: const {'content-type': 'application/octet-stream'},
+          );
+        }),
+      );
+      final badShaState = await badShaInstaller.downloadAndInstall(
+        UpdateCheckResult(
+          status: UpdateStatus.updateAvailable,
+          currentVersion: const AppVersion(major: 1, minor: 8, patch: 0),
+          latestVersion: const AppVersion(major: 1, minor: 9, patch: 1),
+          assetName: 'bad.apk',
+          expectedSha256: '0' * 64,
+          downloadUrl: Uri.parse('https://example.com/bad.apk'),
+        ),
+        onProgress: (_) {},
+      );
+      expect(badShaState.stage, UpdateInstallStage.error);
+      expect(badShaState.errorMessage, contains('SHA-256'));
+      expect(File('${tempDir.path}${Platform.pathSeparator}bad.apk').existsSync(), isFalse);
+
+      // HTML error page must be rejected even on HTTP 200.
+      final htmlInstaller = UpdateInstaller(
+        updatesDirectoryProvider: () async => tempDir,
+        httpClientFactory: () => MockClient.streaming((req, body) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.value(utf8.encode('<html>error</html>')),
+            200,
+            headers: const {'content-type': 'text/html; charset=utf-8'},
+          );
+        }),
+      );
+      final htmlState = await htmlInstaller.downloadAndInstall(
+        UpdateCheckResult(
+          status: UpdateStatus.updateAvailable,
+          currentVersion: const AppVersion(major: 1, minor: 8, patch: 0),
+          latestVersion: const AppVersion(major: 1, minor: 9, patch: 2),
+          assetName: 'OpenDeck.zip',
+          downloadUrl: Uri.parse('https://example.com/OpenDeck.zip'),
+        ),
+        onProgress: (_) {},
+      );
+      expect(htmlState.stage, UpdateInstallStage.error);
+      expect(htmlState.errorMessage, contains('веб-страницу'));
     });
   });
 }
