@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app.dart';
 import 'core/di/kernel_provider.dart';
 import 'core/logging/app_logger.dart';
+import 'core/update/system_update_plugin.dart';
 import 'features/player/playback_session.dart';
 import 'features/wave/playlist_preferences.dart';
 
@@ -77,6 +78,7 @@ Future<void> main() async {
   runApp(
     ProviderScope(
       overrides: [
+        allowAutoUpdateCheckProvider.overrideWithValue(true),
         playbackSessionStoreProvider.overrideWithValue(sessionStore),
         if (pluginPreferencesFile != null)
           pluginPreferencesFileProvider.overrideWith(

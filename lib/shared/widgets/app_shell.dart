@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/plugins/plugin_catalog.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/update/system_update_plugin.dart';
 import 'app_backdrop.dart';
 import 'mini_player_bar.dart';
 import 'opendeck_logo.dart';
@@ -75,15 +77,28 @@ const _allNavItems = <_NavItem>[
 /// Adaptive "Aurora Glass" shell used on every platform:
 /// - Desktop / tablet: floating glass sidebar + rounded workspace panel.
 /// - Phone: edge-to-edge content + floating mini-player and bottom dock.
-class AppShell extends ConsumerWidget {
+class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends ConsumerState<AppShell> {
+  String? _dismissedVersion;
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.tokens;
     final visibility = ref.watch(pluginVisibilityProvider);
+    final updateState = ref.watch(systemUpdateControllerProvider);
+    final updateLatest = updateState.lastResult?.latestVersion?.toString();
+    final showUpdateBanner =
+        updateState.hasUpdate &&
+        updateLatest != null &&
+        updateLatest != _dismissedVersion;
 
     final desktopItems = [
       for (final item in _allNavItems)
@@ -100,27 +115,85 @@ class AppShell extends ConsumerWidget {
 
     void goTo(List<_NavItem> items, int index) {
       final branch = items[index].branchIndex;
-      navigationShell.goBranch(
+      widget.navigationShell.goBranch(
         branch,
-        initialLocation: branch == navigationShell.currentIndex,
+        initialLocation: branch == widget.navigationShell.currentIndex,
       );
     }
 
     int selectedFor(List<_NavItem> items) {
       final idx = items.indexWhere(
-        (item) => item.branchIndex == navigationShell.currentIndex,
+        (item) => item.branchIndex == widget.navigationShell.currentIndex,
       );
       return idx >= 0 ? idx : 0;
+    }
+
+    Widget updateBannerWidget() {
+      final res = updateState.lastResult;
+      if (res == null) return const SizedBox.shrink();
+      final url = res.downloadUrl ?? res.releasePageUrl;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+        child: FrostedGlassBox(
+          borderRadius: 16,
+          blurSigma: 14,
+          borderColor: tokens.accent.withValues(alpha: 0.45),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Icon(Icons.system_update_rounded, color: tokens.accent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Доступна новая версия OpenDeck Music $updateLatest',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.textPrimary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (url != null)
+                TextButton(
+                  onPressed: () =>
+                      launchUrl(url, mode: LaunchMode.externalApplication),
+                  child: const Text('Скачать'),
+                ),
+              IconButton(
+                tooltip: 'Скрыть',
+                visualDensity: VisualDensity.compact,
+                onPressed: () =>
+                    setState(() => _dismissedVersion = updateLatest),
+                icon: const Icon(Icons.close_rounded, size: 16),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 800;
-        final animatedShell = SmoothEntrance(
-          key: ValueKey<int>(navigationShell.currentIndex),
-          duration: const Duration(milliseconds: 220),
-          slideY: 6.0,
-          child: navigationShell,
+        final animatedShell = Column(
+          children: [
+            SmoothExpand(
+              visible: showUpdateBanner,
+              child: showUpdateBanner
+                  ? updateBannerWidget()
+                  : const SizedBox.shrink(),
+            ),
+            Expanded(
+              child: SmoothEntrance(
+                key: ValueKey<int>(widget.navigationShell.currentIndex),
+                duration: const Duration(milliseconds: 280),
+                slideY: 8.0,
+                scaleBegin: 0.99,
+                child: widget.navigationShell,
+              ),
+            ),
+          ],
         );
 
         if (isDesktop) {
@@ -364,7 +437,7 @@ class _SidebarItem extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: Duration(
-            milliseconds: (200 * tokens.animationScale).round().clamp(0, 360),
+            milliseconds: (260 * tokens.animationScale).round().clamp(0, 480),
           ),
           curve: Curves.easeOutCubic,
           height: 46,
@@ -375,21 +448,21 @@ class _SidebarItem extends StatelessWidget {
                 ? LinearGradient(
                     colors: [
                       tokens.accent.withValues(alpha: 0.22),
-                      tokens.accent.withValues(alpha: 0.045),
+                      tokens.accent.withValues(alpha: 0.055),
                     ],
                   )
                 : null,
             borderRadius: BorderRadius.circular(tokens.buttonRadius + 3),
             border: Border.all(
               color: selected
-                  ? tokens.accent.withValues(alpha: 0.38)
+                  ? tokens.accent.withValues(alpha: 0.42)
                   : Colors.transparent,
             ),
             boxShadow: selected
                 ? [
                     BoxShadow(
                       color: tokens.accent.withValues(
-                        alpha: (0.12 * tokens.glowIntensity).clamp(0.0, 0.22),
+                        alpha: (0.14 * tokens.glowIntensity).clamp(0.0, 0.24),
                       ),
                       blurRadius: 18,
                     ),
@@ -401,6 +474,23 @@ class _SidebarItem extends StatelessWidget {
                 ? MainAxisAlignment.start
                 : MainAxisAlignment.center,
             children: [
+              if (extended)
+                AnimatedContainer(
+                  duration: Duration(
+                    milliseconds: (240 * tokens.animationScale).round().clamp(
+                      0,
+                      440,
+                    ),
+                  ),
+                  curve: Curves.easeOutCubic,
+                  width: 3,
+                  height: selected ? 18 : 0,
+                  margin: EdgeInsets.only(right: selected ? 9 : 0),
+                  decoration: BoxDecoration(
+                    color: tokens.accent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
               Icon(
                 selected ? item.selectedIcon : item.icon,
                 size: 20,
@@ -409,10 +499,13 @@ class _SidebarItem extends StatelessWidget {
               if (extended) ...[
                 const SizedBox(width: 11),
                 Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: AnimatedDefaultTextStyle(
+                    duration: Duration(
+                      milliseconds: (200 * tokens.animationScale).round().clamp(
+                        0,
+                        360,
+                      ),
+                    ),
                     style: TextStyle(
                       color: selected
                           ? tokens.textPrimary
@@ -420,10 +513,23 @@ class _SidebarItem extends StatelessWidget {
                       fontSize: 12.5,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                     ),
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-                if (selected)
-                  Container(
+                AnimatedScale(
+                  scale: selected ? 1.0 : 0.0,
+                  duration: Duration(
+                    milliseconds: (220 * tokens.animationScale).round().clamp(
+                      0,
+                      380,
+                    ),
+                  ),
+                  curve: Curves.easeOutBack,
+                  child: Container(
                     width: 6,
                     height: 6,
                     decoration: BoxDecoration(
@@ -431,6 +537,7 @@ class _SidebarItem extends StatelessWidget {
                       shape: BoxShape.circle,
                     ),
                   ),
+                ),
               ],
             ],
           ),
@@ -459,6 +566,10 @@ class _MobileNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final safeIdx = selectedIndex.clamp(0, items.isEmpty ? 0 : items.length - 1);
+    final animMs = (280 * tokens.animationScale).round().clamp(0, 520);
+
     return FrostedGlassBox(
       borderRadius: 28,
       blurSigma: 22,
@@ -470,17 +581,55 @@ class _MobileNavBar extends StatelessWidget {
           offset: const Offset(0, 10),
         ),
       ],
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: _MobileNavItem(
-                item: items[i],
-                selected: i == selectedIndex,
-                onTap: () => onSelected(i),
-              ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final count = items.length;
+          final slotWidth = count > 0 ? constraints.maxWidth / count : 0.0;
+          return SizedBox(
+            height: 54,
+            child: Stack(
+              children: [
+                if (count > 0)
+                  AnimatedPositioned(
+                    duration: Duration(milliseconds: animMs),
+                    curve: Curves.easeOutCubic,
+                    left: slotWidth * safeIdx,
+                    top: 0,
+                    bottom: 0,
+                    width: slotWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            tokens.accent.withValues(alpha: 0.24),
+                            tokens.accent.withValues(alpha: 0.09),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(22),
+                        border: Border.all(
+                          color: tokens.accent.withValues(alpha: 0.40),
+                        ),
+                      ),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      Expanded(
+                        child: _MobileNavItem(
+                          item: items[i],
+                          selected: i == safeIdx,
+                          onTap: () => onSelected(i),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -508,46 +657,36 @@ class _MobileNavItem extends StatelessWidget {
           key: Key('mobile-nav-${item.branchIndex}'),
           borderRadius: BorderRadius.circular(18),
           onTap: onTap,
-          child: AnimatedContainer(
-            duration: Duration(
-              milliseconds: (180 * tokens.animationScale).round().clamp(0, 320),
-            ),
-            curve: Curves.easeOutCubic,
+          child: SizedBox(
             height: 54,
-            decoration: BoxDecoration(
-              gradient: selected
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        tokens.accent.withValues(alpha: 0.24),
-                        tokens.accent.withValues(alpha: 0.08),
-                      ],
-                    )
-                  : null,
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: selected
-                    ? tokens.accent.withValues(alpha: 0.38)
-                    : Colors.transparent,
-              ),
-            ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  selected ? item.selectedIcon : item.icon,
-                  size: 20,
-                  color: selected ? tokens.accent : tokens.textSecondary,
+                AnimatedScale(
+                  scale: selected ? 1.08 : 1.0,
+                  duration: Duration(
+                    milliseconds: (200 * tokens.animationScale).round().clamp(
+                      0,
+                      360,
+                    ),
+                  ),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    selected ? item.selectedIcon : item.icon,
+                    size: 20,
+                    color: selected ? tokens.accent : tokens.textSecondary,
+                  ),
                 ),
                 const SizedBox(height: 2),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
+                  child: AnimatedDefaultTextStyle(
+                    duration: Duration(
+                      milliseconds: (180 * tokens.animationScale).round().clamp(
+                        0,
+                        320,
+                      ),
+                    ),
                     style: TextStyle(
                       color: selected
                           ? tokens.textPrimary
@@ -555,6 +694,12 @@ class _MobileNavItem extends StatelessWidget {
                       fontSize: 9.5,
                       height: 1.05,
                       fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                     ),
                   ),
                 ),

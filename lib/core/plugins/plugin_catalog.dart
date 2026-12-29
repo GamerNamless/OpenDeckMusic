@@ -135,6 +135,17 @@ abstract final class PluginCatalog {
       icon: Icons.archive_outlined,
     ),
     PluginDescriptor(
+      id: 'system:update_checker',
+      title: 'Модуль обновлений (GitHub Releases)',
+      category: PluginCategory.tools,
+      description:
+          'Системный модуль проверки свежих релизов на GitHub: фоновая проверка при старте, '
+          'настройка интервала и подбор сборки под текущую ОС.',
+      icon: Icons.system_update_rounded,
+      isCore: true,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
       id: 'integration:lastfm_scrobbler',
       title: 'Last.fm Скробблер',
       category: PluginCategory.tools,

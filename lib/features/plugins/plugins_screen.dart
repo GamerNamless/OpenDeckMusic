@@ -338,129 +338,32 @@ class _PluginsScopeBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: tokens.surfaceGlass,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: tokens.borderSubtle.withValues(alpha: tokens.borderOpacity),
+    const scopes = _PluginScope.values;
+    return AnimatedSlidingTabs(
+      height: 40,
+      borderRadius: 18,
+      selectedIndex: scopes.indexOf(scope),
+      onSelected: (idx) => onScopeChanged(scopes[idx]),
+      items: [
+        SlidingTabItem(
+          key: const Key('plugins-scope-main'),
+          icon: Icons.widgets_outlined,
+          label: 'Основные',
+          badgeText: '$mainCount',
         ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _ScopeButton(
-              key: const Key('plugins-scope-main'),
-              icon: Icons.widgets_outlined,
-              label: 'Основные',
-              count: mainCount,
-              selected: scope == _PluginScope.main,
-              onTap: () => onScopeChanged(_PluginScope.main),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _ScopeButton(
-              key: const Key('plugins-toggle-builtin'),
-              icon: Icons.extension_rounded,
-              label: 'Встроенные',
-              count: embeddedCount,
-              selected: scope == _PluginScope.embedded,
-              onTap: () => onScopeChanged(_PluginScope.embedded),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _ScopeButton(
-              key: const Key('plugins-toggle-hidden'),
-              icon: Icons.visibility_off_outlined,
-              label: 'Скрытые',
-              count: hiddenCount,
-              selected: scope == _PluginScope.hidden,
-              onTap: () => onScopeChanged(_PluginScope.hidden),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScopeButton extends StatelessWidget {
-  const _ScopeButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          height: 38,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            color: selected
-                ? tokens.accent.withValues(alpha: 0.18)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: selected
-                  ? tokens.accent.withValues(alpha: 0.42)
-                  : Colors.transparent,
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? tokens.accent : tokens.textSecondary,
-              ),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? tokens.textPrimary : tokens.textSecondary,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: selected ? tokens.accent : tokens.textSecondary,
-                ),
-              ),
-            ],
-          ),
+        SlidingTabItem(
+          key: const Key('plugins-toggle-builtin'),
+          icon: Icons.extension_rounded,
+          label: 'Встроенные',
+          badgeText: '$embeddedCount',
         ),
-      ),
+        SlidingTabItem(
+          key: const Key('plugins-toggle-hidden'),
+          icon: Icons.visibility_off_outlined,
+          label: 'Скрытые',
+          badgeText: '$hiddenCount',
+        ),
+      ],
     );
   }
 }

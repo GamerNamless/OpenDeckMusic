@@ -14,6 +14,7 @@ import '../../core/plugins/plugin_catalog.dart';
 import '../../core/router/app_router.dart';
 import '../../core/system/background_mode.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/update/system_update_plugin.dart';
 import '../../core/update/update_checker.dart';
 import '../../domain/usecases/export_library.dart';
 import '../../domain/usecases/import_library.dart';
@@ -47,8 +48,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _includeEncryptedTokens = false;
   bool _backupBusy = false;
   String? _backupStatus;
-  bool _checkingUpdates = false;
-  UpdateCheckResult? _updateResult;
 
   @override
   void dispose() {
@@ -73,30 +72,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   Future<void> _handleCheckUpdates() async {
-    setState(() => _checkingUpdates = true);
-    try {
-      final result = await ref.read(updateCheckerProvider).checkForUpdates();
-      ref
-          .read(appLogHubProvider)
-          .info(
-            'Updates',
-            result.message ??
-                'Проверка обновлений завершена (${result.status.name})',
-          );
-      if (mounted) {
-        setState(() => _updateResult = result);
-      }
-    } catch (error, stack) {
-      ref
-          .read(appLogHubProvider)
-          .error(
-            'Updates',
-            'Ошибка проверки обновлений',
-            error: error,
-            stackTrace: stack,
-          );
-    } finally {
-      if (mounted) setState(() => _checkingUpdates = false);
+    final res = await ref.read(systemUpdateControllerProvider.notifier).checkNow();
+    if (res == null && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Системный модуль обновлений отключён. Включите его на вкладке «Плагины».',
+          ),
+        ),
+      );
     }
   }
 
@@ -306,6 +290,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final visibilityNotifier = ref.read(pluginVisibilityProvider.notifier);
     final bgSettings = ref.watch(backgroundModeProvider);
     final bgNotifier = ref.read(backgroundModeProvider.notifier);
+    final updateState = ref.watch(systemUpdateControllerProvider);
+    final updateModuleMounted =
+        kernelAsync.value?.mountedPluginIds.contains(
+          SystemUpdatePlugin.pluginId,
+        ) ??
+        false;
     final logs = ref.watch(appLogsProvider);
     final errorCount = logs.where((e) => e.level == AppLogLevel.error).length;
     final tokens = context.tokens;
@@ -890,7 +880,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                         ),
 
-                        // 6. Updates
+                        // 6. Updates (driven by system:update_checker kernel module)
                         const SizedBox(height: 20),
                         Text(
                           'Обновления',
@@ -911,51 +901,78 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                     ),
                                     const SizedBox(width: 10),
                                     Expanded(
-                                      child: Text(
-                                        'Версия ${UpdateChecker.currentAppVersion}',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Версия ${UpdateChecker.currentAppVersion}',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleMedium,
+                                          ),
+                                          Text(
+                                            updateModuleMounted
+                                                ? 'Системный модуль активен • автопроверка каждые ${updateState.checkIntervalHours} ч'
+                                                : 'Системный модуль обновлений остановлен',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall,
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    FilledButton.tonal(
-                                      key: const Key('settings-check-updates'),
-                                      onPressed: _checkingUpdates
-                                          ? null
-                                          : _handleCheckUpdates,
-                                      child: _checkingUpdates
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Text('Проверить'),
-                                    ),
+                                    if (updateModuleMounted)
+                                      FilledButton.tonal(
+                                        key: const Key('settings-check-updates'),
+                                        onPressed: updateState.isChecking
+                                            ? null
+                                            : _handleCheckUpdates,
+                                        child: updateState.isChecking
+                                            ? const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Text('Проверить'),
+                                      )
+                                    else
+                                      FilledButton.tonal(
+                                        onPressed: () => ref
+                                            .read(kernelProvider.notifier)
+                                            .setPluginEnabled(
+                                              SystemUpdatePlugin.pluginId,
+                                              enabled: true,
+                                            ),
+                                        child: const Text('Включить модуль'),
+                                      ),
                                   ],
                                 ),
-                                if (_updateResult != null) ...[
+                                if (updateState.lastResult != null) ...[
                                   const SizedBox(height: 10),
                                   Text(
-                                    _updateResult!.message ?? '',
+                                    updateState.lastResult!.message ?? '',
                                     key: const Key('settings-update-message'),
                                     style: Theme.of(context)
                                         .textTheme
                                         .bodySmall,
                                   ),
-                                  if (_updateResult!.status ==
+                                  if (updateState.lastResult!.status ==
                                           UpdateStatus.updateAvailable &&
-                                      _updateResult!.downloadUrl != null) ...[
+                                      updateState.lastResult!.downloadUrl !=
+                                          null) ...[
                                     const SizedBox(height: 10),
                                     OutlinedButton.icon(
                                       onPressed: () => launchUrl(
-                                        _updateResult!.downloadUrl!,
+                                        updateState.lastResult!.downloadUrl!,
                                         mode: LaunchMode.externalApplication,
                                       ),
                                       icon: const Icon(Icons.download_rounded),
                                       label: Text(
-                                        'Скачать ${_updateResult!.latestVersion}',
+                                        'Скачать ${updateState.lastResult!.latestVersion}',
                                       ),
                                     ),
                                   ],

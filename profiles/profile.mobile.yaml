@@ -20,3 +20,7 @@ plugins:
     config:
       port: 43830
       autoStart: false
+  - id: system:update_checker
+    config:
+      autoCheckOnStart: true
+      checkIntervalHours: 12

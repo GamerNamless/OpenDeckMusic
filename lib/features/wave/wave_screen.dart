@@ -1141,139 +1141,33 @@ class _WaveTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return FrostedGlassBox(
+    final tabs = WaveFeedTab.values;
+    return AnimatedSlidingTabs(
       key: const Key('wave-tab-selector'),
-      borderRadius: 999,
-      blurSigma: 16,
-      padding: const EdgeInsets.all(4),
-      child: Row(
-        children: [
-          Expanded(
-            child: _WaveTabButton(
-              key: const Key('wave-tab-wave'),
-              icon: Icons.waves_rounded,
-              label: 'Волна',
-              count: '${feed.waveTracks.length}',
-              selected: feed.activeTab == WaveFeedTab.wave,
-              onTap: () => onSelected(WaveFeedTab.wave),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _WaveTabButton(
-              key: const Key('wave-tab-liked'),
-              icon: Icons.favorite_rounded,
-              label: 'Любимые',
-              count: feed.isLoadingLiked
-                  ? '${feed.likedTracks.length}…'
-                  : '${feed.likedTracks.length}',
-              selected: feed.activeTab == WaveFeedTab.liked,
-              onTap: () => onSelected(WaveFeedTab.liked),
-            ),
-          ),
-          const SizedBox(width: 4),
-          Expanded(
-            child: _WaveTabButton(
-              key: const Key('wave-tab-playlists'),
-              icon: Icons.playlist_play_rounded,
-              label: 'Плейлисты',
-              count: '${feed.playlists.length}',
-              selected: feed.activeTab == WaveFeedTab.playlists,
-              onTap: () => onSelected(WaveFeedTab.playlists),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WaveTabButton extends StatelessWidget {
-  const _WaveTabButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final String count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: Duration(
-            milliseconds: (180 * tokens.animationScale).round().clamp(0, 320),
-          ),
-          curve: Curves.easeOutCubic,
-          height: 40,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: selected
-                ? tokens.accent.withValues(alpha: 0.18)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-              color: selected
-                  ? tokens.accent.withValues(alpha: 0.4)
-                  : Colors.transparent,
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: selected ? tokens.accent : tokens.textSecondary,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? tokens.textPrimary : tokens.textSecondary,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 5),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? tokens.accent.withValues(alpha: 0.22)
-                      : tokens.surfaceElevated.withValues(alpha: 0.75),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  count,
-                  style: TextStyle(
-                    fontSize: 9.5,
-                    height: 1.3,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? tokens.accent : tokens.textSecondary,
-                  ),
-                ),
-              ),
-            ],
-          ),
+      selectedIndex: tabs.indexOf(feed.activeTab),
+      onSelected: (idx) => onSelected(tabs[idx]),
+      items: [
+        SlidingTabItem(
+          key: const Key('wave-tab-wave'),
+          icon: Icons.waves_rounded,
+          label: 'Волна',
+          badgeText: '${feed.waveTracks.length}',
         ),
-      ),
+        SlidingTabItem(
+          key: const Key('wave-tab-liked'),
+          icon: Icons.favorite_rounded,
+          label: 'Любимые',
+          badgeText: feed.isLoadingLiked
+              ? '${feed.likedTracks.length}…'
+              : '${feed.likedTracks.length}',
+        ),
+        SlidingTabItem(
+          key: const Key('wave-tab-playlists'),
+          icon: Icons.playlist_play_rounded,
+          label: 'Плейлисты',
+          badgeText: '${feed.playlists.length}',
+        ),
+      ],
     );
   }
 }

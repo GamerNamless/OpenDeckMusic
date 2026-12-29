@@ -27,9 +27,9 @@ class OpenDeckMusicApp extends ConsumerWidget {
         appearance: appearance,
       ),
       themeAnimationDuration: Duration(
-        milliseconds: (260 * appearance.animationScale).round(),
+        milliseconds: (360 * appearance.animationScale).round(),
       ),
-      themeAnimationCurve: Curves.easeOutCubic,
+      themeAnimationCurve: Curves.easeInOutCubic,
       builder: (context, child) {
         final mq = MediaQuery.of(context);
         return MediaQuery(

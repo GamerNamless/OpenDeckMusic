@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/di/kernel_provider.dart';
 import '../../core/router/app_router.dart';
+import '../../core/update/system_update_plugin.dart';
 
 /// Shared configuration dialogs for configurable built-in plugins, reusable
 /// from both `PluginsScreen` and `SettingsScreen`.
@@ -145,6 +146,66 @@ Future<void> openPluginConfigDialog(
 
   if (plugin.id == 'integration:streamer_overlay') {
     context.go(AppRoutes.streamer);
+    return;
+  }
+
+  if (plugin.id == SystemUpdatePlugin.pluginId) {
+    var autoCheck = (plugin.config['autoCheckOnStart'] as bool?) ?? true;
+    var intervalHours =
+        ((plugin.config['checkIntervalHours'] as int?) ?? 12).clamp(1, 168);
+    final saved = await showDialog<({bool autoCheck, int intervalHours})?>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          title: const Text('Модуль обновлений'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Проверять обновления при запуске'),
+                subtitle: const Text(
+                  'Фоновая проверка свежих релизов на GitHub',
+                ),
+                value: autoCheck,
+                onChanged: (v) => setDialogState(() => autoCheck = v),
+              ),
+              const SizedBox(height: 10),
+              Text('Интервал автопроверки: каждые $intervalHours ч'),
+              Slider(
+                value: intervalHours.toDouble(),
+                min: 1,
+                max: 72,
+                divisions: 71,
+                label: '$intervalHours ч',
+                onChanged: (v) =>
+                    setDialogState(() => intervalHours = v.round()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(null),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop((
+                autoCheck: autoCheck,
+                intervalHours: intervalHours,
+              )),
+              child: const Text('Применить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != null) {
+      await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
+        'autoCheckOnStart': saved.autoCheck,
+        'checkIntervalHours': saved.intervalHours,
+      });
+    }
     return;
   }
 

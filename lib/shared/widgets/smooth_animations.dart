@@ -4,19 +4,21 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Lightweight, FakeAsync-safe entrance animation (fade + gentle upward slide).
+/// Lightweight, FakeAsync-safe entrance animation (fade + gentle slide + micro-scale).
 class SmoothEntrance extends StatelessWidget {
   const SmoothEntrance({
     super.key,
     required this.child,
-    this.duration = const Duration(milliseconds: 220),
+    this.duration = const Duration(milliseconds: 260),
     this.slideY = 8.0,
+    this.scaleBegin = 0.986,
     this.curve = Curves.easeOutCubic,
   });
 
   final Widget child;
   final Duration duration;
   final double slideY;
+  final double scaleBegin;
   final Curve curve;
 
   @override
@@ -30,11 +32,15 @@ class SmoothEntrance extends StatelessWidget {
       curve: curve,
       child: child,
       builder: (context, value, builtChild) {
+        final t = value.clamp(0.0, 1.0);
+        final scale = scaleBegin + (1.0 - scaleBegin) * t;
         return Opacity(
-          opacity: value.clamp(0.0, 1.0),
+          opacity: t,
           child: Transform.translate(
-            offset: Offset(0, slideY * (1.0 - value)),
-            child: builtChild,
+            offset: Offset(0, slideY * (1.0 - t)),
+            child: scaleBegin >= 0.999
+                ? builtChild
+                : Transform.scale(scale: scale, child: builtChild),
           ),
         );
       },
@@ -305,13 +311,206 @@ class FrostedGlassBox extends StatelessWidget {
   }
 }
 
+/// Descriptor for one segment in [AnimatedSlidingTabs].
+class SlidingTabItem {
+  const SlidingTabItem({
+    this.key,
+    required this.icon,
+    required this.label,
+    required this.badgeText,
+  });
+
+  final Key? key;
+  final IconData icon;
+  final String label;
+  final String badgeText;
+}
+
+/// Apple / Samsung One UI segmented pill bar with a smoothly gliding indicator.
+class AnimatedSlidingTabs extends StatelessWidget {
+  const AnimatedSlidingTabs({
+    super.key,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+    this.height = 42,
+    this.borderRadius = 999,
+  });
+
+  final List<SlidingTabItem> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final double height;
+  final double borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final safeIdx = selectedIndex.clamp(0, items.isEmpty ? 0 : items.length - 1);
+    final animMs = (280 * tokens.animationScale).round().clamp(0, 520);
+
+    return FrostedGlassBox(
+      borderRadius: borderRadius,
+      blurSigma: 16,
+      padding: const EdgeInsets.all(4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final count = items.length;
+          final slotWidth = count > 0 ? constraints.maxWidth / count : 0.0;
+          final innerRadius = borderRadius >= 900
+              ? 999.0
+              : (borderRadius - 4).clamp(6.0, 999.0);
+          return SizedBox(
+            height: height,
+            child: Stack(
+              children: [
+                if (count > 0)
+                  AnimatedPositioned(
+                    duration: Duration(milliseconds: animMs),
+                    curve: Curves.easeOutCubic,
+                    left: slotWidth * safeIdx,
+                    top: 0,
+                    bottom: 0,
+                    width: slotWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            tokens.accent.withValues(alpha: 0.24),
+                            tokens.accent.withValues(alpha: 0.12),
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        border: Border.all(
+                          color: tokens.accent.withValues(alpha: 0.45),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: tokens.accent.withValues(
+                              alpha: (0.14 * tokens.glowIntensity).clamp(
+                                0.0,
+                                0.25,
+                              ),
+                            ),
+                            blurRadius: 14,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Row(
+                  children: [
+                    for (var i = 0; i < count; i++)
+                      Expanded(
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: items[i].key,
+                            borderRadius: BorderRadius.circular(innerRadius),
+                            onTap: () => onSelected(i),
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      items[i].icon,
+                                      size: 16,
+                                      color: i == safeIdx
+                                          ? tokens.accent
+                                          : tokens.textSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: AnimatedDefaultTextStyle(
+                                        duration: Duration(
+                                          milliseconds: (180 *
+                                                  tokens.animationScale)
+                                              .round()
+                                              .clamp(0, 320),
+                                        ),
+                                        style: TextStyle(
+                                          color: i == safeIdx
+                                              ? tokens.textPrimary
+                                              : tokens.textSecondary,
+                                          fontSize: 12,
+                                          fontWeight: i == safeIdx
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                        ),
+                                        child: Text(
+                                          items[i].label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 5),
+                                    AnimatedContainer(
+                                      duration: Duration(
+                                        milliseconds: (200 *
+                                                tokens.animationScale)
+                                            .round()
+                                            .clamp(0, 340),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: i == safeIdx
+                                            ? tokens.accent.withValues(
+                                                alpha: 0.24,
+                                              )
+                                            : tokens.surfaceElevated.withValues(
+                                                alpha: 0.75,
+                                              ),
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        items[i].badgeText,
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          height: 1.25,
+                                          fontWeight: FontWeight.w700,
+                                          color: i == safeIdx
+                                              ? tokens.accent
+                                              : tokens.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 /// Smooth animated expand/collapse wrapper for conditional banners and sliders.
 class SmoothExpand extends StatelessWidget {
   const SmoothExpand({
     super.key,
     required this.visible,
     required this.child,
-    this.duration = const Duration(milliseconds: 220),
+    this.duration = const Duration(milliseconds: 260),
   });
 
   final bool visible;
@@ -320,14 +519,28 @@ class SmoothExpand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scaledMs =
+        (duration.inMilliseconds * context.tokens.animationScale)
+            .round()
+            .clamp(1, 900);
+    final dur = Duration(milliseconds: scaledMs);
     return AnimatedSize(
-      duration: duration,
+      duration: dur,
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
-        duration: duration,
+        duration: dur,
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (widget, animation) {
+          return FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.97, end: 1.0).animate(animation),
+              child: widget,
+            ),
+          );
+        },
         child: visible ? child : const SizedBox.shrink(),
       ),
     );

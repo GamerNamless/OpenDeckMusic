@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_kernel/kernel.dart';
+import 'package:opendeck_music/core/update/system_update_plugin.dart';
 import 'package:opendeck_music/core/update/update_checker.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_dsp_bpm/dsp_bpm.dart';
@@ -48,7 +49,8 @@ void main() {
         ..register(UiThemeDarkPlugin.pluginId, UiThemeDarkPlugin.new)
         ..register(ZipExporterPlugin.pluginId, ZipExporterPlugin.new)
         ..register(LastFmScrobblerPlugin.pluginId, LastFmScrobblerPlugin.new)
-        ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new);
+        ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new)
+        ..register(SystemUpdatePlugin.pluginId, SystemUpdatePlugin.new);
     }
 
     test('mounts EVERY plugin in profile.mobile.yaml and profile.desktop.yaml with strict: true',
@@ -236,6 +238,50 @@ void main() {
       );
       final offlineRes = await timeoutChecker.checkForUpdates();
       expect(offlineRes.status, UpdateStatus.offline);
+    });
+
+    test('SystemUpdatePlugin mounts on Kernel, detects updates, and cleans up LIFO', () async {
+      final mockClient = MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'tag_name': 'v99.0.0',
+            'html_url': 'https://github.com/GamerNamless/OpenDeckMusic/releases/tag/v99.0.0',
+            'assets': [
+              {
+                'name': 'OpenDeckMusic-99.0.0-Android.apk',
+                'browser_download_url': 'https://example.com/app.apk',
+              },
+            ],
+          }),
+          200,
+        ),
+      );
+      final manager = PluginManager();
+      UpdateCheckResult? emittedUpdate;
+      manager.rootContext.listen('system:update:available', (payload) {
+        if (payload is UpdateCheckResult) emittedUpdate = payload;
+      });
+
+      await manager.mount(
+        SystemUpdatePlugin(httpClient: mockClient),
+        config: const <String, Object?>{
+          'autoCheckOnStart': true,
+          'checkIntervalHours': 6,
+        },
+      );
+      final service = manager.rootContext.get<SystemUpdateService>(
+        SystemUpdatePlugin.serviceName,
+      );
+      expect(service.checkIntervalHours, 6);
+
+      final result = await service.checkForUpdates(manual: true);
+      expect(result.status, UpdateStatus.updateAvailable);
+      expect(emittedUpdate?.latestVersion.toString(), '99.0.0');
+      expect(service.state.value.hasUpdate, isTrue);
+
+      await manager.unmount(SystemUpdatePlugin.pluginId);
+      expect(manager.rootContext.has(SystemUpdatePlugin.serviceName), isFalse);
+      await manager.disposeAll();
     });
   });
 }

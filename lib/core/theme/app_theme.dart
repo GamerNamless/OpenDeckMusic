@@ -130,13 +130,13 @@ class AccentPreset {
 class AppearanceSettings {
   const AppearanceSettings({
     this.mode = AppThemeMode.dark,
-    this.accentId = 'yandex_gold',
-    this.accentColor = const Color(0xFFFFD646),
-    this.secondaryColor = const Color(0xFF1ED760),
-    this.customCanvasColor,
-    this.customSurfaceColor,
+    this.accentId = 'custom',
+    this.accentColor = const Color(0xFF8B5CF6),
+    this.secondaryColor = const Color(0xFF06B6D4),
+    this.customCanvasColor = const Color(0xFF0C0E16),
+    this.customSurfaceColor = const Color(0xFF141826),
     this.customElevatedColor,
-    this.customBorderColor,
+    this.customBorderColor = const Color(0xFF262D42),
     this.customTextColor,
     this.customSecondaryTextColor,
     this.uiScale = UiScalePreset.compact,
@@ -145,11 +145,11 @@ class AppearanceSettings {
     this.buttonRadius = 13.0,
     this.borderWidth = 1.0,
     this.sidebarWidth = 194.0,
-    this.glowIntensity = 0.90,
+    this.glowIntensity = 0.95,
     this.borderOpacity = 0.72,
     this.animationScale = 1.0,
     this.showFftVisualizer = false,
-    this.fftStyle = FftVisualizerStyle.bars,
+    this.fftStyle = FftVisualizerStyle.auraRing,
     this.fftBarCount = 36,
     this.fftSensitivity = 1.25,
     this.coverShape = CoverArtShape.rounded,
@@ -162,7 +162,7 @@ class AppearanceSettings {
     this.density = UiDensity.compact,
     this.compactMiniPlayer = false,
     this.miniPlayerHeight = 62.0,
-    this.backgroundStyle = AppBackgroundStyle.aurora,
+    this.backgroundStyle = AppBackgroundStyle.mesh,
     this.surfaceStyle = AppSurfaceStyle.glass,
     this.miniPlayerStyle = MiniPlayerStyle.floating,
     this.playerLayoutStyle = PlayerLayoutStyle.auto,
@@ -354,10 +354,15 @@ class AppearanceSettings {
   };
 
   factory AppearanceSettings.fromJson(Map<String, dynamic> json) {
-    final accentId = json['accentId'] as String? ?? 'yandex_gold';
+    final accentId = json['accentId'] as String? ?? 'custom';
     final preset = AccentPreset.presets.firstWhere(
       (p) => p.id == accentId,
-      orElse: () => AccentPreset.presets.first,
+      orElse: () => const AccentPreset(
+        id: 'custom',
+        name: 'OpenDeck Неон',
+        primary: Color(0xFF8B5CF6),
+        secondary: Color(0xFF06B6D4),
+      ),
     );
     final scaleName = json['uiScale'] as String?;
     final scale = UiScalePreset.values.firstWhere(
@@ -377,7 +382,7 @@ class AppearanceSettings {
     final rawFactor = (json['uiScaleFactor'] as num?)?.toDouble();
     final backgroundStyle = AppBackgroundStyle.values.firstWhere(
       (style) => style.name == json['backgroundStyle'],
-      orElse: () => AppBackgroundStyle.aurora,
+      orElse: () => AppBackgroundStyle.mesh,
     );
     final surfaceStyle = AppSurfaceStyle.values.firstWhere(
       (style) => style.name == json['surfaceStyle'],
@@ -414,11 +419,11 @@ class AppearanceSettings {
       ),
       uiScale: scale,
       uiScaleFactor: (rawFactor ?? scale.textScale).clamp(0.80, 1.20),
-      cardRadius: ((json['cardRadius'] as num?)?.toDouble() ?? 14.0).clamp(
+      cardRadius: ((json['cardRadius'] as num?)?.toDouble() ?? 18.0).clamp(
         0.0,
         28.0,
       ),
-      buttonRadius: ((json['buttonRadius'] as num?)?.toDouble() ?? 11.0).clamp(
+      buttonRadius: ((json['buttonRadius'] as num?)?.toDouble() ?? 13.0).clamp(
         0.0,
         24.0,
       ),
@@ -536,8 +541,10 @@ class SavedUiStyle {
         customCanvasColor: Color(0xFF0C0E16),
         customSurfaceColor: Color(0xFF141826),
         customBorderColor: Color(0xFF262D42),
-        cardRadius: 14,
-        buttonRadius: 12,
+        cardRadius: 18,
+        buttonRadius: 13,
+        glowIntensity: 0.95,
+        glassOpacity: 0.78,
         backgroundStyle: AppBackgroundStyle.mesh,
         surfaceStyle: AppSurfaceStyle.glass,
         fftStyle: FftVisualizerStyle.auraRing,

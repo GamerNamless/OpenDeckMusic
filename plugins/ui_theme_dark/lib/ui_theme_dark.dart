@@ -429,13 +429,37 @@ class DarkUiThemeService implements UiThemeService {
         shape: const StadiumBorder(),
       ),
       sliderTheme: SliderThemeData(
-        trackHeight: 4.0,
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        trackHeight: 4.5,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7.0),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
         activeTrackColor: tokens.accent,
         inactiveTrackColor: effectiveBorder,
         thumbColor: tokens.accent,
-        overlayColor: tokens.accent.withValues(alpha: 0.16),
+        overlayColor: tokens.accent.withValues(alpha: 0.18),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return tokens.textSecondary.withValues(alpha: 0.45);
+          }
+          return states.contains(WidgetState.selected)
+              ? const Color(0xFF0E1016)
+              : tokens.textPrimary.withValues(alpha: 0.85);
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return tokens.accent;
+          }
+          return tokens.surfaceElevated;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return tokens.accent.withValues(alpha: 0.8);
+          }
+          return effectiveBorder;
+        }),
+        trackOutlineWidth: const WidgetStatePropertyAll(1.2),
+        splashRadius: 18,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
         style: ButtonStyle(

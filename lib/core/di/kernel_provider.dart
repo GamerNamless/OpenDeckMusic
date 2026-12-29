@@ -22,6 +22,7 @@ import 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
 import '../../features/auth/secure_token_vault.dart';
 import '../logging/app_logger.dart';
 import '../plugins/plugin_catalog.dart';
+import '../update/system_update_plugin.dart';
 
 /// Descriptor of a plugin declared in the active YAML profile for Settings UI.
 @immutable
@@ -172,7 +173,15 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
       ..register(ZipExporterPlugin.pluginId, ZipExporterPlugin.new)
       ..register(UiThemeDarkPlugin.pluginId, UiThemeDarkPlugin.new)
       ..register(LastFmScrobblerPlugin.pluginId, LastFmScrobblerPlugin.new)
-      ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new);
+      ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new)
+      ..register(
+        SystemUpdatePlugin.pluginId,
+        () => SystemUpdatePlugin(
+          logHub: logHub,
+          httpClient: ref.read(updateHttpClientProvider),
+          allowBackgroundAutoCheck: ref.read(allowAutoUpdateCheckProvider),
+        ),
+      );
     _registry = registry;
 
     final assetPath = resolveProfileAssetPath(defaultTargetPlatform);

@@ -35,6 +35,12 @@ void main() {
   test(
     'new appearance options round-trip through JSON and have built-in styles',
     () {
+      const defaults = AppearanceSettings();
+      expect(defaults.accentColor, const Color(0xFF8B5CF6));
+      expect(defaults.secondaryColor, const Color(0xFF06B6D4));
+      expect(defaults.backgroundStyle, AppBackgroundStyle.mesh);
+      expect(defaults.surfaceStyle, AppSurfaceStyle.glass);
+
       final settings = AppearanceSettings.fromJson(
         jsonDecode(
           jsonEncode(

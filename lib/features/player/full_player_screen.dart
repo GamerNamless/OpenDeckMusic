@@ -738,22 +738,30 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       ],
       child: Column(
         children: [
-          Slider(
-            key: const Key('full-player-slider'),
-            value: currentMs,
-            max: maxMs,
-            onChanged: state.hasTrack
-                ? (val) {
-                    setState(() => _draggingSeekMs = val);
-                    controller.seek(Duration(milliseconds: val.round()));
-                  }
-                : null,
-            onChangeEnd: state.hasTrack
-                ? (val) {
-                    setState(() => _draggingSeekMs = null);
-                    controller.seek(Duration(milliseconds: val.round()));
-                  }
-                : null,
+          SliderTheme(
+            data: Theme.of(context).sliderTheme.copyWith(
+              trackHeight: _draggingSeekMs != null ? 7.0 : 4.5,
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: _draggingSeekMs != null ? 9.0 : 7.0,
+              ),
+            ),
+            child: Slider(
+              key: const Key('full-player-slider'),
+              value: currentMs,
+              max: maxMs,
+              onChanged: state.hasTrack
+                  ? (val) {
+                      setState(() => _draggingSeekMs = val);
+                      controller.seek(Duration(milliseconds: val.round()));
+                    }
+                  : null,
+              onChangeEnd: state.hasTrack
+                  ? (val) {
+                      setState(() => _draggingSeekMs = null);
+                      controller.seek(Duration(milliseconds: val.round()));
+                    }
+                  : null,
+            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),

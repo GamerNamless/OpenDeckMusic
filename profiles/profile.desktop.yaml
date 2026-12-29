@@ -25,3 +25,7 @@ plugins:
       theme: glass_neon
       position: bottom-left
       autoHideSeconds: 8
+  - id: system:update_checker
+    config:
+      autoCheckOnStart: true
+      checkIntervalHours: 12
