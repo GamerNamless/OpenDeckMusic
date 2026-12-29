@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -219,7 +220,14 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    return LayoutBuilder(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+            widget.navigationShell.goBranch(0, initialLocation: true),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            widget.navigationShell.goBranch(2, initialLocation: true),
+      },
+      child: LayoutBuilder(
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 800;
         final animatedShell = Column(
@@ -319,6 +327,7 @@ class _AppShellState extends ConsumerState<AppShell> {
           ),
         );
       },
+    ),
     );
   }
 }

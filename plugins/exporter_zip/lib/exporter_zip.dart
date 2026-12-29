@@ -41,6 +41,7 @@ class ZipExporterService implements ExporterService {
       'platform': Platform.operatingSystem,
       'services': payload.services,
       'includeEncryptedTokens': payload.encryptedTokensEnvelope != null,
+      'includeSettings': payload.settings != null,
       'counts': <String, int>{
         'tracks': payload.tracks.length,
         'playlists': payload.playlists.length,
@@ -53,6 +54,10 @@ class ZipExporterService implements ExporterService {
     _addJsonFile(archive, 'tracks.json', payload.tracks);
     _addJsonFile(archive, 'playlists.json', payload.playlists);
     _addJsonFile(archive, 'likes.json', payload.likes);
+
+    if (payload.settings != null) {
+      _addJsonFile(archive, 'settings.json', payload.settings!);
+    }
 
     if (payload.encryptedTokensEnvelope != null) {
       _addJsonFile(
@@ -100,6 +105,7 @@ class ZipExporterService implements ExporterService {
     List<Map<String, dynamic>> playlists = const [];
     List<Map<String, dynamic>> likes = const [];
     Map<String, dynamic>? encryptedTokens;
+    Map<String, dynamic>? settingsMap;
     final restoredFiles = <File>[];
 
     await targetCacheDir.create(recursive: true);
@@ -130,6 +136,9 @@ class ZipExporterService implements ExporterService {
       } else if (normalized == 'tokens.enc.json') {
         final decoded = jsonDecode(utf8.decode(entry.content as List<int>));
         if (decoded is Map<String, dynamic>) encryptedTokens = decoded;
+      } else if (normalized == 'settings.json') {
+        final decoded = jsonDecode(utf8.decode(entry.content as List<int>));
+        if (decoded is Map<String, dynamic>) settingsMap = decoded;
       } else if (normalized.startsWith('cache/')) {
         final relative = normalized.substring('cache/'.length);
         // Only allow flat basenames directly under `cache/`.
@@ -159,6 +168,7 @@ class ZipExporterService implements ExporterService {
       likes: likes,
       restoredAudioFiles: List<File>.unmodifiable(restoredFiles),
       encryptedTokensEnvelope: encryptedTokens,
+      settings: settingsMap,
     );
   }
 

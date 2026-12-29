@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../features/player/player_controller.dart';
+import 'artwork_cache.dart';
 import 'smooth_animations.dart';
 
-/// Persistent mini-player docked across all primary navigation tabs,
-/// bound live to [playerControllerProvider] with real album art & controls.
+/// Persistent mini-player docked across all primary navigation tabs.
+/// Uses granular Riverpod `select` subscriptions so position ticks ONLY
+/// repaint the tiny progress bar and wide-screen timecode label.
 class MiniPlayerBar extends ConsumerWidget {
   const MiniPlayerBar({super.key});
 
@@ -17,14 +19,28 @@ class MiniPlayerBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    final playerState = ref.watch(playerControllerProvider);
+    final view = ref.watch(
+      playerControllerProvider.select(
+        (s) => (
+          track: s.currentTrack,
+          isPlaying: s.isPlaying,
+          isBuffering: s.isBuffering,
+          hasTrack: s.hasTrack,
+          hasQueue: s.queue.isNotEmpty,
+          canSkipNext: s.canSkipNext,
+          isMuted: s.isMuted,
+          volume: s.volume,
+          errorMessage: s.errorMessage,
+        ),
+      ),
+    );
     final controller = ref.read(playerControllerProvider.notifier);
-    final track = playerState.currentTrack;
+    final track = view.track;
     final isFloating = tokens.miniPlayerStyle == MiniPlayerStyle.floating;
     final width = MediaQuery.sizeOf(context).width;
     final artSize = (tokens.miniPlayerHeight - 16).clamp(34.0, 48.0);
     final radius = isFloating ? 22.0 : 0.0;
-    final progressColor = playerState.errorMessage != null
+    final progressColor = view.errorMessage != null
         ? Theme.of(context).colorScheme.error
         : tokens.accent;
 
@@ -44,15 +60,13 @@ class MiniPlayerBar extends ConsumerWidget {
         ),
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
-          color: playerState.isPlaying
+          color: view.isPlaying
               ? tokens.accent.withValues(alpha: 0.55)
               : tokens.borderSubtle,
         ),
       ),
       child: Icon(
-        playerState.isPlaying
-            ? Icons.graphic_eq_rounded
-            : Icons.music_note_rounded,
+        view.isPlaying ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
         color: tokens.accent,
         size: artSize * 0.48,
       ),
@@ -73,7 +87,7 @@ class MiniPlayerBar extends ConsumerWidget {
                       duration: const Duration(milliseconds: 220),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(13),
-                        boxShadow: playerState.isPlaying
+                        boxShadow: view.isPlaying
                             ? [
                                 BoxShadow(
                                   color: tokens.accent.withValues(alpha: 0.22),
@@ -83,7 +97,7 @@ class MiniPlayerBar extends ConsumerWidget {
                             : null,
                       ),
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 240),
+                        duration: const Duration(milliseconds: 220),
                         child:
                             track?.coverUrl != null &&
                                 track!.coverUrl!.isNotEmpty
@@ -93,18 +107,16 @@ class MiniPlayerBar extends ConsumerWidget {
                                 child: SizedBox(
                                   width: artSize,
                                   height: artSize,
-                                  child: Image.network(
-                                    track.coverUrl!,
-                                    cacheWidth: 128,
-                                    filterQuality: FilterQuality.low,
-                                    fit: BoxFit.cover,
+                                  child: CachedArtworkImage(
+                                    url: track.coverUrl!,
+                                    logicalSize: artSize,
                                     errorBuilder: (_, _, _) => fallbackArt(),
                                   ),
                                 ),
                               )
                             : KeyedSubtree(
                                 key: ValueKey<String>(
-                                  'fallback-${track?.key ?? 'none'}-${playerState.isPlaying}',
+                                  'fallback-${track?.key ?? 'none'}-${view.isPlaying}',
                                 ),
                                 child: fallbackArt(),
                               ),
@@ -115,7 +127,7 @@ class MiniPlayerBar extends ConsumerWidget {
                   Expanded(
                     child: SmoothEntrance(
                       key: ValueKey<String>(
-                        '${track?.key ?? 'idle'}-${playerState.errorMessage ?? ''}',
+                        '${track?.key ?? 'idle'}-${view.errorMessage ?? ''}',
                       ),
                       duration: const Duration(milliseconds: 180),
                       slideY: 4.0,
@@ -137,7 +149,7 @@ class MiniPlayerBar extends ConsumerWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            playerState.errorMessage ??
+                            view.errorMessage ??
                                 (track != null
                                     ? '${track.artist} • ${_sourceShortName(track.source)}'
                                     : 'Выберите трек на экране «Моя волна»'),
@@ -147,7 +159,7 @@ class MiniPlayerBar extends ConsumerWidget {
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(
                                   fontSize: 11.5,
-                                  color: playerState.errorMessage != null
+                                  color: view.errorMessage != null
                                       ? Theme.of(context).colorScheme.error
                                       : null,
                                 ),
@@ -158,13 +170,7 @@ class MiniPlayerBar extends ConsumerWidget {
                   ),
                   if (width >= 980 && track != null) ...[
                     const SizedBox(width: 8),
-                    Text(
-                      '${_formatDuration(playerState.position)} / ${_formatDuration(playerState.duration)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: 11,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
+                    const _MiniPlayerTimeLabel(),
                   ],
                   if (width >= 600 && track != null)
                     IconButton(
@@ -184,27 +190,23 @@ class MiniPlayerBar extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  if (playerState.hasTrack || playerState.queue.isNotEmpty)
+                  if (view.hasTrack || view.hasQueue)
                     IconButton(
                       key: const Key('mini-player-prev'),
                       tooltip: 'Предыдущий трек',
                       visualDensity: VisualDensity.compact,
-                      onPressed: playerState.hasTrack
-                          ? controller.skipPrevious
-                          : null,
+                      onPressed: view.hasTrack ? controller.skipPrevious : null,
                       icon: Icon(
                         Icons.skip_previous_rounded,
                         size: 22,
-                        color: playerState.hasTrack
+                        color: view.hasTrack
                             ? tokens.textPrimary
                             : tokens.textSecondary,
                       ),
                     ),
                   IconButton.filled(
                     key: const Key('mini-player-play-pause'),
-                    tooltip: playerState.isPlaying
-                        ? 'Пауза'
-                        : 'Воспроизвести',
+                    tooltip: view.isPlaying ? 'Пауза' : 'Воспроизвести',
                     style: IconButton.styleFrom(
                       backgroundColor: tokens.accent,
                       foregroundColor: const Color(0xFF101114),
@@ -214,11 +216,10 @@ class MiniPlayerBar extends ConsumerWidget {
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       shape: const CircleBorder(),
                     ),
-                    onPressed:
-                        playerState.hasTrack || playerState.queue.isNotEmpty
+                    onPressed: view.hasTrack || view.hasQueue
                         ? controller.togglePlayPause
                         : () => context.push(AppRoutes.player),
-                    icon: playerState.isBuffering
+                    icon: view.isBuffering
                         ? const SizedBox(
                             width: 17,
                             height: 17,
@@ -229,10 +230,10 @@ class MiniPlayerBar extends ConsumerWidget {
                           )
                         : AnimatedIconPop(
                             child: Icon(
-                              playerState.isPlaying
+                              view.isPlaying
                                   ? Icons.pause_rounded
                                   : Icons.play_arrow_rounded,
-                              key: ValueKey<bool>(playerState.isPlaying),
+                              key: ValueKey<bool>(view.isPlaying),
                               size: 23,
                             ),
                           ),
@@ -241,32 +242,26 @@ class MiniPlayerBar extends ConsumerWidget {
                     key: const Key('mini-player-next'),
                     tooltip: 'Следующий трек',
                     visualDensity: VisualDensity.compact,
-                    onPressed: playerState.canSkipNext
-                        ? controller.skipNext
-                        : null,
+                    onPressed: view.canSkipNext ? controller.skipNext : null,
                     icon: Icon(
                       Icons.skip_next_rounded,
                       size: 22,
-                      color: playerState.canSkipNext
+                      color: view.canSkipNext
                           ? tokens.textPrimary
                           : tokens.textSecondary,
                     ),
                   ),
                   if (width >= 600)
                     IconButton(
-                      tooltip: playerState.isMuted
-                          ? 'Включить звук'
-                          : 'Без звука',
+                      tooltip: view.isMuted ? 'Включить звук' : 'Без звука',
                       visualDensity: VisualDensity.compact,
                       onPressed: controller.toggleMute,
                       icon: AnimatedIconPop(
                         child: Icon(
-                          playerState.isMuted || playerState.volume == 0
+                          view.isMuted || view.volume == 0
                               ? Icons.volume_off_rounded
                               : Icons.volume_up_rounded,
-                          key: ValueKey<bool>(
-                            playerState.isMuted || playerState.volume == 0,
-                          ),
+                          key: ValueKey<bool>(view.isMuted || view.volume == 0),
                           size: 18,
                           color: tokens.textSecondary,
                         ),
@@ -276,13 +271,10 @@ class MiniPlayerBar extends ConsumerWidget {
               ),
             ),
           ),
-          RepaintBoundary(
-            child: LinearProgressIndicator(
-              value: playerState.isBuffering ? null : playerState.progress,
-              minHeight: isFloating ? 2.5 : 2,
-              backgroundColor: tokens.borderSubtle.withValues(alpha: 0.45),
-              valueColor: AlwaysStoppedAnimation<Color>(progressColor),
-            ),
+          _MiniPlayerProgressBar(
+            height: isFloating ? 2.5 : 2,
+            color: progressColor,
+            backgroundColor: tokens.borderSubtle.withValues(alpha: 0.45),
           ),
         ],
       ),
@@ -297,7 +289,6 @@ class MiniPlayerBar extends ConsumerWidget {
         child: isFloating
             ? FrostedGlassBox(
                 borderRadius: radius,
-                blurSigma: 22,
                 shadows: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.36),
@@ -327,11 +318,6 @@ class MiniPlayerBar extends ConsumerWidget {
     );
   }
 
-  static String _formatDuration(Duration d) {
-    final seconds = d.inSeconds.clamp(0, 359999);
-    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
-  }
-
   static String _sourceShortName(String source) => switch (source) {
     'yandex' => 'Яндекс',
     'youtube' => 'YouTube',
@@ -339,4 +325,54 @@ class MiniPlayerBar extends ConsumerWidget {
     'local' => 'Локально',
     _ => source,
   };
+}
+
+class _MiniPlayerTimeLabel extends ConsumerWidget {
+  const _MiniPlayerTimeLabel();
+
+  static String _format(Duration d) {
+    final seconds = d.inSeconds.clamp(0, 359999);
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pair = ref.watch(
+      playerControllerProvider.select((s) => (s.position, s.duration)),
+    );
+    return Text(
+      '${_format(pair.$1)} / ${_format(pair.$2)}',
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        fontSize: 11,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+class _MiniPlayerProgressBar extends ConsumerWidget {
+  const _MiniPlayerProgressBar({
+    required this.height,
+    required this.color,
+    required this.backgroundColor,
+  });
+
+  final double height;
+  final Color color;
+  final Color backgroundColor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final progress = ref.watch(
+      playerControllerProvider.select((s) => (s.isBuffering, s.progress)),
+    );
+    return RepaintBoundary(
+      child: LinearProgressIndicator(
+        value: progress.$1 ? null : progress.$2,
+        minHeight: height,
+        backgroundColor: backgroundColor,
+        valueColor: AlwaysStoppedAnimation<Color>(color),
+      ),
+    );
+  }
 }

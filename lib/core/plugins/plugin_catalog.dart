@@ -118,11 +118,11 @@ abstract final class PluginCatalog {
     ),
     PluginDescriptor(
       id: 'ui:theme_dark',
-      title: 'Тёмная и AMOLED-тема',
+      title: 'Оформление OpenDeck Неон',
       category: PluginCategory.ui,
       description:
-          'Оформление OpenDeck Неон и Apple/Samsung Glass: тёмная и AMOLED-тема, '
-          '11 акцентных палитр, 9 встроенных стилей и круговой выбор цветов.',
+          'Оформление OpenDeck Неон и Apple/Samsung Glass: 11 акцентных палитр, '
+          '9 встроенных стилей, живая настройка карточек и круговой выбор цветов HSV.',
       icon: Icons.palette_outlined,
       isCore: true,
     ),
@@ -140,11 +140,69 @@ abstract final class PluginCatalog {
       title: 'Модуль обновлений (GitHub Releases)',
       category: PluginCategory.system,
       description:
-          'Системный модуль проверки свежих релизов на GitHub: фоновая проверка при старте, '
-          'настройка интервала и подбор сборки под текущую ОС.',
+          'Системный модуль проверки и встроенной установки релизов с GitHub: '
+          'прогресс, проверка SHA-256 и обновление без браузера.',
       icon: Icons.system_update_rounded,
       isCore: true,
       isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'system:cache_manager',
+      title: 'Менеджер кэша и хранилища',
+      category: PluginCategory.system,
+      description:
+          'Безопасная очистка временных файлов, старых установщиков и обложек. '
+          'Оффлайн-треки защищены и заблокированы от случайного удаления.',
+      icon: Icons.cleaning_services_outlined,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'system:backup_scheduler',
+      title: 'Авто-бэкап метаданных',
+      category: PluginCategory.system,
+      description:
+          'Автоматические снимки плейлистов, лайков, тегов и оформления в JSON '
+          '(без токенов и аудиофайлов) с ротацией копий и поддержкой облачной папки.',
+      icon: Icons.backup_outlined,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'system:stats',
+      title: 'Локальная статистика прослушиваний',
+      category: PluginCategory.system,
+      description:
+          '100% оффлайн-история последних треков, топ артистов и источников '
+          'для умного плейлиста «Недавно слушали» без отправки данных наружу.',
+      icon: Icons.bar_chart_rounded,
+    ),
+    PluginDescriptor(
+      id: 'system:network_proxy',
+      title: 'Сеть, прокси и экономия трафика',
+      category: PluginCategory.system,
+      description:
+          'HTTP-прокси, режим экономии мобильного трафика и политика повторов '
+          'для стабильной работы музыкальных источников.',
+      icon: Icons.wifi_protected_setup_rounded,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'dsp:equalizer',
+      title: 'Эквалайзер 10 полос и ReplayGain',
+      category: PluginCategory.audioDsp,
+      description:
+          '10-полосный параметрический эквалайзер с 7 пресетами, предусилением '
+          'и выравниванием громкости (dynaudnorm) на ПК (libmpv).',
+      icon: Icons.graphic_eq_rounded,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'integration:lyrics',
+      title: 'Тексты песен (.lrc / LRCLIB)',
+      category: PluginCategory.tools,
+      description:
+          'Синхронизированные тексты прямо в полноэкранном плеере: сначала локальный '
+          '.lrc рядом с файлом, затем LRCLIB API с автопрокруткой и переходом по строке.',
+      icon: Icons.lyrics_outlined,
     ),
     PluginDescriptor(
       id: 'integration:lastfm_scrobbler',
@@ -197,6 +255,8 @@ abstract final class PluginCatalog {
           ? PluginCategory.audioDsp
           : pluginId.startsWith('ui:')
           ? PluginCategory.ui
+          : pluginId.startsWith('system:')
+          ? PluginCategory.system
           : pluginId.startsWith('dev:')
           ? PluginCategory.debug
           : PluginCategory.tools,
@@ -354,6 +414,8 @@ class PluginVisibilityNotifier extends Notifier<PluginVisibilityState> {
   }
 
   void resetDefaults() => _update(const PluginVisibilityState());
+
+  void applyState(PluginVisibilityState next) => _update(next);
 }
 
 final pluginVisibilityProvider =

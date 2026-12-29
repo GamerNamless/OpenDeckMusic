@@ -128,9 +128,9 @@ class UpdateChecker {
 
   static const currentAppVersion = AppVersion(
     major: 1,
-    minor: 8,
-    patch: 2,
-    buildNumber: 27,
+    minor: 9,
+    patch: 0,
+    buildNumber: 28,
   );
 
   final String repositorySlug;

@@ -20,8 +20,14 @@ import 'package:opendeck_plugin_stub/plugin_stub.dart';
 import 'package:opendeck_plugin_ui_theme_dark/ui_theme_dark.dart';
 
 import '../../features/auth/secure_token_vault.dart';
+import '../audio/equalizer_plugin.dart';
 import '../logging/app_logger.dart';
+import '../lyrics/lyrics_plugin.dart';
 import '../plugins/plugin_catalog.dart';
+import '../system/backup_scheduler_plugin.dart';
+import '../system/cache_manager_plugin.dart';
+import '../system/listening_stats_plugin.dart';
+import '../system/network_proxy_plugin.dart';
 import '../update/system_update_plugin.dart';
 
 /// Descriptor of a plugin declared in the active YAML profile for Settings UI.
@@ -181,6 +187,41 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
           httpClient: ref.read(updateHttpClientProvider),
           allowBackgroundAutoCheck: ref.read(allowAutoUpdateCheckProvider),
         ),
+      )
+      ..register(
+        CacheManagerPlugin.pluginId,
+        () => CacheManagerPlugin(
+          logHub: logHub,
+          protectedPathsProvider: ref.read(protectedAudioPathsProvider),
+          onAudioCacheFilesRemoved: ref.read(onAudioCacheFilesRemovedProvider),
+          allowAutoTempClean: ref.read(allowAutoTempCleanProvider),
+        ),
+      )
+      ..register(
+        BackupSchedulerPlugin.pluginId,
+        () => BackupSchedulerPlugin(
+          logHub: logHub,
+          snapshotBuilder: ref.read(backupSnapshotBuilderProvider),
+          allowScheduledRuns: ref.read(allowAutoBackupProvider),
+        ),
+      )
+      ..register(
+        ListeningStatsPlugin.pluginId,
+        () => ListeningStatsPlugin(
+          storageFileProvider: ref.read(listeningStatsStorageProvider),
+          loadOnStart: ref.read(allowAutoTempCleanProvider),
+        ),
+      )
+      ..register(NetworkPolicyPlugin.pluginId, NetworkPolicyPlugin.new)
+      ..register(
+        EqualizerPlugin.pluginId,
+        () => EqualizerPlugin(
+          loadOnStart: ref.read(allowAutoTempCleanProvider),
+        ),
+      )
+      ..register(
+        LyricsPlugin.pluginId,
+        () => LyricsPlugin(httpClient: ref.read(lyricsHttpClientProvider)),
       );
     _registry = registry;
 

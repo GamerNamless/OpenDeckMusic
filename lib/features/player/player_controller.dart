@@ -9,10 +9,12 @@ import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:opendeck_plugin_integration_streamer_overlay/integration_streamer_overlay.dart';
 import 'package:opendeck_plugin_player_audio_service/player_audio_service.dart';
 
+import '../../core/audio/equalizer_plugin.dart';
 import '../../core/di/database_provider.dart';
 import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/system/background_mode.dart';
+import '../../core/system/listening_stats_plugin.dart';
 import '../../data/repositories/queue_repository.dart';
 import '../../domain/audio/offline_cache_policy.dart';
 import '../../domain/usecases/download_track.dart';
@@ -137,6 +139,9 @@ class PlayerController extends Notifier<PlayerUiState> {
   int _playRequestId = 0;
   int _handledCompletedRequestId = -1;
   bool _awaitingNewTrackPlayback = false;
+  String? _prefetchedTrackKey;
+  PlaybackSource? _prefetchedSource;
+  String? _prefetchInFlightKey;
   final List<int> _backHistory = <int>[];
   final List<int> _forwardHistory = <int>[];
   DateTime? _lastOverlayPushAt;
@@ -340,6 +345,31 @@ class PlayerController extends Notifier<PlayerUiState> {
     );
 
     _pushToStreamerOverlay();
+
+    // Record local listening stats once user listens >= 15s (or >= 50% of short tracks).
+    final activeTrack = state.currentTrack;
+    if (activeTrack != null && state.isPlaying) {
+      final posSec = snapshot.position.inSeconds;
+      final durSec = resolvedDuration.inSeconds;
+      final threshold = durSec > 0 && durSec < 30 ? (durSec / 2).ceil() : 15;
+      if (posSec >= threshold) {
+        final statsService = ref
+            .read(kernelProvider)
+            .value
+            ?.context
+            .tryGet<ListeningStatsService>(ListeningStatsService.serviceName);
+        if (statsService != null) {
+          unawaited(
+            statsService.recordPlay(activeTrack, listenedSeconds: posSec),
+          );
+        }
+      }
+      // Prefetch the next track when >= 70% done or <= 20s remain.
+      if (durSec >= 30 &&
+          (posSec >= (durSec * 0.7).floor() || durSec - posSec <= 20)) {
+        _prefetchNextTrackIfNeeded();
+      }
+    }
 
     if (snapshot.errorMessage != null &&
         snapshot.errorMessage != previousError) {
@@ -665,6 +695,10 @@ class PlayerController extends Notifier<PlayerUiState> {
 
       await player.setVolume(state.isMuted ? 0.0 : state.volume);
       await player.setSpeed(state.speed);
+      final eqService = ctx.tryGet<EqualizerService>(EqualizerService.serviceName);
+      if (eqService != null) {
+        await eqService.applyToPlayer();
+      }
       if (reqId != _playRequestId) return;
 
       await player.playTrack(track, playbackSource);
@@ -718,6 +752,14 @@ class PlayerController extends Notifier<PlayerUiState> {
           );
     }
 
+    // 1.5 Reuse prefetched PlaybackSource for instant next-track switch.
+    if (_prefetchedTrackKey == track.key && _prefetchedSource != null) {
+      final cached = _prefetchedSource!;
+      _prefetchedTrackKey = null;
+      _prefetchedSource = null;
+      return cached;
+    }
+
     // 2. Determine primary playback source (pre-attached or resolved by plugin).
     PlaybackSource primary;
     if (track.playbackSource != null) {
@@ -747,6 +789,38 @@ class PlayerController extends Notifier<PlayerUiState> {
     }
 
     return primary;
+  }
+
+  void _prefetchNextTrackIfNeeded() {
+    if (state.isShuffleEnabled || state.repeatMode == PlaybackRepeatMode.one) {
+      return;
+    }
+    final nextIdx = state.currentIndex + 1;
+    if (nextIdx < 0 || nextIdx >= state.queue.length) return;
+    final nextTrack = state.queue[nextIdx];
+    if (_prefetchedTrackKey == nextTrack.key ||
+        _prefetchInFlightKey == nextTrack.key ||
+        OfflineCachePolicy.isValidAudioFile(nextTrack.localPath)) {
+      return;
+    }
+    final ctx = ref.read(kernelProvider).value?.context;
+    if (ctx == null) return;
+    _prefetchInFlightKey = nextTrack.key;
+    unawaited(
+      _resolveTrackSource(ctx, nextTrack)
+          .then((resolved) {
+            if (resolved is DirectStreamSource || resolved is LocalFileSource) {
+              _prefetchedTrackKey = nextTrack.key;
+              _prefetchedSource = resolved;
+            }
+          })
+          .catchError((Object _) {})
+          .whenComplete(() {
+            if (_prefetchInFlightKey == nextTrack.key) {
+              _prefetchInFlightKey = null;
+            }
+          }),
+    );
   }
 
   Future<PlaybackSource?> _tryCrossSourceFullStream(

@@ -2,8 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
+import '../../core/system/listening_stats_plugin.dart';
 import '../../core/theme/app_theme.dart';
+import '../../domain/audio/offline_cache_policy.dart';
+import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/smooth_animations.dart';
+import '../library/library_controller.dart';
 import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
 import '../wave/playlist_preferences.dart';
@@ -25,6 +29,21 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
   String? _sourceFilter;
   bool _showHidden = false;
 
+  Widget _smartPlaylistChip({
+    required String label,
+    required IconData icon,
+    required List<Track> tracks,
+    required ValueChanged<List<Track>> onOpen,
+  }) {
+    if (tracks.isEmpty) return const SizedBox.shrink();
+    return ActionChip(
+      visualDensity: VisualDensity.compact,
+      avatar: Icon(icon, size: 15, color: context.tokens.accent),
+      label: Text('$label (${tracks.length})'),
+      onPressed: () => onOpen(tracks),
+    );
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -40,7 +59,9 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
     final playerState = ref.watch(playerControllerProvider);
     final hiddenPlaylists = ref.watch(hiddenPlaylistsProvider);
     final hiddenPlaylistsNotifier = ref.read(hiddenPlaylistsProvider.notifier);
-
+    final allCachedTracks =
+        ref.watch(libraryAllTracksProvider).value ?? const <Track>[];
+    final statsState = ref.watch(listeningStatsControllerProvider);
     final selected = feed.selectedPlaylist;
 
     if (selected != null) {
@@ -235,6 +256,98 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
                       ],
                     ),
                   ),
+                  if (allCachedTracks.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      key: const Key('collections-smart-playlists'),
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _smartPlaylistChip(
+                            label: 'Тренировка (125+ BPM)',
+                            icon: Icons.bolt_rounded,
+                            tracks: allCachedTracks
+                                .where((t) => (t.bpm ?? 0) >= 125)
+                                .toList(),
+                            onOpen: (items) => feedNotifier.openPlaylist(
+                              Playlist(
+                                id: 'smart_workout',
+                                source: 'smart',
+                                name: 'Тренировка (125+ BPM)',
+                                description: 'Умный плейлист по темпу',
+                                tracks: items,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _smartPlaylistChip(
+                            label: 'Чилл (<95 BPM)',
+                            icon: Icons.nightlight_round,
+                            tracks: allCachedTracks
+                                .where(
+                                  (t) =>
+                                      t.bpm != null &&
+                                      t.bpm! > 0 &&
+                                      t.bpm! < 95,
+                                )
+                                .toList(),
+                            onOpen: (items) => feedNotifier.openPlaylist(
+                              Playlist(
+                                id: 'smart_chill',
+                                source: 'smart',
+                                name: 'Чилл (<95 BPM)',
+                                description: 'Умный плейлист спокойных треков',
+                                tracks: items,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _smartPlaylistChip(
+                            label: 'Оффлайн',
+                            icon: Icons.offline_pin_rounded,
+                            tracks: allCachedTracks
+                                .where(
+                                  (t) => OfflineCachePolicy.isValidAudioFile(
+                                    t.localPath,
+                                  ),
+                                )
+                                .toList(),
+                            onOpen: (items) => feedNotifier.openPlaylist(
+                              Playlist(
+                                id: 'smart_offline',
+                                source: 'smart',
+                                name: 'Оффлайн-треки',
+                                description: 'Готовы к воспроизведению без сети',
+                                tracks: items,
+                              ),
+                            ),
+                          ),
+                          if (statsState.recentTrackKeys.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            _smartPlaylistChip(
+                              label: 'Недавно слушали',
+                              icon: Icons.history_rounded,
+                              tracks: [
+                                for (final h in statsState.recent)
+                                  ...allCachedTracks.where(
+                                    (t) => t.key == h.trackKey,
+                                  ),
+                              ],
+                              onOpen: (items) => feedNotifier.openPlaylist(
+                                Playlist(
+                                  id: 'smart_recent',
+                                  source: 'smart',
+                                  name: 'Недавно слушали',
+                                  description: 'Локальная история прослушиваний',
+                                  tracks: items,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -407,7 +520,7 @@ class _PlaylistGridCardState extends State<_PlaylistGridCard> {
                     if (pl.coverUrl != null && pl.coverUrl!.isNotEmpty)
                       Image.network(
                         pl.coverUrl!,
-                        cacheWidth: 360,
+                        cacheWidth: optimalCoverCacheWidth(context, 190),
                         filterQuality: FilterQuality.low,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => _GradientCover(

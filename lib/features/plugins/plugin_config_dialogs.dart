@@ -4,7 +4,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/di/kernel_provider.dart';
 import '../../core/router/app_router.dart';
+import '../../core/system/backup_scheduler_plugin.dart';
+import '../../core/system/cache_manager_plugin.dart';
+import '../../core/system/network_proxy_plugin.dart';
 import '../../core/update/system_update_plugin.dart';
+import '../player/widgets/equalizer_sheet.dart';
 
 /// Shared configuration dialogs for configurable built-in plugins, reusable
 /// from both `PluginsScreen` and `SettingsScreen`.
@@ -216,66 +220,80 @@ Future<void> openPluginConfigDialog(
     return;
   }
 
-  if (plugin.id == 'integration:lastfm_scrobbler') {
-    final apiKeyCtrl = TextEditingController(
-      text: (plugin.config['apiKey'] as String?) ?? '',
-    );
-    final secretCtrl = TextEditingController(
-      text: (plugin.config['apiSecret'] as String?) ?? '',
-    );
-    final sessionCtrl = TextEditingController(
-      text: (plugin.config['sessionKey'] as String?) ?? '',
-    );
-    final saved = await showDialog<Map<String, Object?>?>(
+  if (plugin.id == 'dsp:equalizer') {
+    await showEqualizerSheet(context);
+    return;
+  }
+
+  if (plugin.id == CacheManagerPlugin.pluginId) {
+    var autoClean = (plugin.config['autoCleanTempOnStart'] as bool?) ?? true;
+    final saved = await showDialog<bool?>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Настройки Last.fm Scrobbler'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: apiKeyCtrl,
-                decoration: const InputDecoration(labelText: 'API Key'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: secretCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'API Secret'),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: sessionCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(labelText: 'Session Key'),
-              ),
-            ],
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          title: const Text('Менеджер кэша'),
+          content: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Автоочистка временных файлов при старте'),
+            subtitle: const Text(
+              'Удаляет только media-temp и старые установщики. Треки НЕ затрагиваются.',
+            ),
+            value: autoClean,
+            onChanged: (v) => setDialogState(() => autoClean = v),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(null),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(autoClean),
+              child: const Text('Сохранить'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(null),
-            child: const Text('Отмена'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop({
-              'apiKey': apiKeyCtrl.text.trim(),
-              'apiSecret': secretCtrl.text.trim(),
-              'sessionKey': sessionCtrl.text.trim(),
-            }),
-            child: const Text('Сохранить'),
-          ),
-        ],
       ),
     );
-    apiKeyCtrl.dispose();
-    secretCtrl.dispose();
-    sessionCtrl.dispose();
     if (saved != null) {
-      await ref
-          .read(kernelProvider.notifier)
-          .updatePluginConfig(plugin.id, saved);
+      await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
+        'autoCleanTempOnStart': saved,
+      });
+    }
+    return;
+  }
+
+  if (plugin.id == BackupSchedulerPlugin.pluginId) {
+    final saved = await showDialog<String?>(
+      context: context,
+      builder: (_) => _SingleFieldConfigDialog(
+        title: 'Папка для авто-бэкапа',
+        label: 'Путь к папке (оставьте пустым для Документы/OpenDeckBackups)',
+        hint: r'C:\Users\root\OneDrive\OpenDeckBackups',
+        initialValue: (plugin.config['targetDirectory'] as String?) ?? '',
+      ),
+    );
+    if (saved != null) {
+      await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
+        'targetDirectory': saved.trim(),
+      });
+    }
+    return;
+  }
+
+  if (plugin.id == NetworkPolicyPlugin.pluginId) {
+    final saved = await showDialog<String?>(
+      context: context,
+      builder: (_) => _SingleFieldConfigDialog(
+        title: 'HTTP-прокси',
+        label: 'Адрес прокси (пусто = прямое подключение)',
+        hint: 'http://127.0.0.1:7890',
+        initialValue: (plugin.config['proxyUrl'] as String?) ?? '',
+      ),
+    );
+    if (saved != null) {
+      await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
+        'proxyUrl': saved.trim(),
+      });
     }
     return;
   }

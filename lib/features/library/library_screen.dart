@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 
+import '../../core/system/cache_manager_plugin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/audio/offline_cache_policy.dart';
+import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
@@ -563,7 +565,7 @@ class _LibraryArt extends StatelessWidget {
         height: 38,
         child: Image.network(
           coverUrl!,
-          cacheWidth: 128,
+          cacheWidth: optimalCoverCacheWidth(context, 38),
           filterQuality: FilterQuality.low,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),
@@ -649,6 +651,31 @@ class _TrackMetadataSheetState extends ConsumerState<_TrackMetadataSheet> {
               if (t.explicit) const Chip(label: Text('Explicit')),
             ],
           ),
+          if (OfflineCachePolicy.isValidAudioFile(t.localPath)) ...[
+            const SizedBox(height: 8),
+            Consumer(
+              builder: (context, ref, _) {
+                final pinned = ref
+                    .watch(cacheManagerControllerProvider)
+                    .pinnedTrackKeys
+                    .contains(t.key);
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Закрепить оффлайн (защита от очистки)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Менеджер кэша никогда не удалит этот трек автоматически',
+                  ),
+                  value: pinned,
+                  onChanged: (_) => ref
+                      .read(cacheManagerControllerProvider.notifier)
+                      .togglePin(t.key),
+                );
+              },
+            ),
+          ],
           const SizedBox(height: 12),
           Text('Теги трека', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),

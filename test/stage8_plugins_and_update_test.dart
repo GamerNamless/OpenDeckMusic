@@ -8,6 +8,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_kernel/kernel.dart';
+import 'package:opendeck_music/core/audio/equalizer_plugin.dart';
+import 'package:opendeck_music/core/lyrics/lyrics_plugin.dart';
+import 'package:opendeck_music/core/system/backup_scheduler_plugin.dart';
+import 'package:opendeck_music/core/system/cache_manager_plugin.dart';
+import 'package:opendeck_music/core/system/listening_stats_plugin.dart';
+import 'package:opendeck_music/core/system/network_proxy_plugin.dart';
 import 'package:opendeck_music/core/update/system_update_plugin.dart';
 import 'package:opendeck_music/core/update/update_checker.dart';
 import 'package:opendeck_music/core/update/update_installer.dart';
@@ -53,7 +59,13 @@ void main() {
         ..register(ZipExporterPlugin.pluginId, ZipExporterPlugin.new)
         ..register(LastFmScrobblerPlugin.pluginId, LastFmScrobblerPlugin.new)
         ..register(StreamerOverlayPlugin.pluginId, StreamerOverlayPlugin.new)
-        ..register(SystemUpdatePlugin.pluginId, SystemUpdatePlugin.new);
+        ..register(SystemUpdatePlugin.pluginId, SystemUpdatePlugin.new)
+        ..register(CacheManagerPlugin.pluginId, CacheManagerPlugin.new)
+        ..register(BackupSchedulerPlugin.pluginId, BackupSchedulerPlugin.new)
+        ..register(ListeningStatsPlugin.pluginId, ListeningStatsPlugin.new)
+        ..register(NetworkPolicyPlugin.pluginId, NetworkPolicyPlugin.new)
+        ..register(EqualizerPlugin.pluginId, EqualizerPlugin.new)
+        ..register(LyricsPlugin.pluginId, LyricsPlugin.new);
     }
 
     test('mounts EVERY plugin in profile.mobile.yaml and profile.desktop.yaml with strict: true',

@@ -8,6 +8,7 @@ import 'package:opendeck_kernel/kernel.dart';
 
 import '../di/kernel_provider.dart';
 import '../logging/app_logger.dart';
+import '../system/network_proxy_plugin.dart';
 import 'update_checker.dart';
 import 'update_installer.dart';
 
@@ -118,10 +119,13 @@ class SystemUpdateService {
 
     state.value = state.value.copyWith(isChecking: true);
     try {
+      final policy = context?.tryGet<NetworkPolicyService>(
+        NetworkPolicyService.serviceName,
+      );
       final checker = UpdateChecker(
         repositorySlug: repositorySlug,
         currentVersion: UpdateChecker.currentAppVersion,
-        httpClient: httpClient,
+        httpClient: httpClient ?? policy?.createPackageHttpClient(),
       );
       final result = await checker.checkForUpdates();
       if (_disposed) return result;
@@ -274,6 +278,17 @@ class SystemUpdatePlugin implements Plugin {
       logHub: logHub,
       httpClient: httpClient,
       context: ctx,
+      installer: UpdateInstaller(
+        httpClientFactory: httpClient != null
+            ? null
+            : () =>
+                  ctx
+                      .tryGet<NetworkPolicyService>(
+                        NetworkPolicyService.serviceName,
+                      )
+                      ?.createPackageHttpClient() ??
+                  http.Client(),
+      ),
     );
 
     ctx.effect(() {

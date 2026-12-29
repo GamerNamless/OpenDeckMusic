@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,10 +8,13 @@ import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/audio/offline_cache_policy.dart';
 import '../../shared/widgets/app_backdrop.dart';
+import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/mini_player_bar.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../wave/playlist_dialogs.dart';
 import 'player_controller.dart';
+import 'widgets/equalizer_sheet.dart';
+import 'widgets/lyrics_panel.dart';
 
 /// Full-screen player bound live to [playerControllerProvider] with real album
 /// cover art, glass transport deck, queue sheet and desktop/phone layouts.
@@ -25,7 +26,7 @@ class FullPlayerScreen extends ConsumerStatefulWidget {
 }
 
 class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
-  double? _draggingSeekMs;
+  bool _showLyrics = false;
 
   void _showQueueSheet(BuildContext context, PlayerUiState _) {
     final tokens = context.tokens;
@@ -217,7 +218,26 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final state = ref.watch(playerControllerProvider);
+    final state = ref.watch(
+      playerControllerProvider.select(
+        (s) => PlayerUiState(
+          queue: s.queue,
+          currentIndex: s.currentIndex,
+          status: s.status,
+          duration: s.duration,
+          volume: s.volume,
+          isMuted: s.isMuted,
+          speed: s.speed,
+          isShuffleEnabled: s.isShuffleEnabled,
+          repeatMode: s.repeatMode,
+          sleepTimerRemaining: s.sleepTimerRemaining,
+          sleepAfterCurrentTrack: s.sleepAfterCurrentTrack,
+          isLoadingQueue: s.isLoadingQueue,
+          isDownloadingCurrent: s.isDownloadingCurrent,
+          errorMessage: s.errorMessage,
+        ),
+      ),
+    );
     final controller = ref.read(playerControllerProvider.notifier);
     final track = state.currentTrack;
     final width = MediaQuery.sizeOf(context).width;
@@ -227,25 +247,27 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       PlayerLayoutStyle.auto => width >= 1040,
     };
 
-    final maxMs = state.duration.inMilliseconds > 0
-        ? state.duration.inMilliseconds.toDouble()
-        : 1.0;
-    final currentMs =
-        (_draggingSeekMs ?? state.position.inMilliseconds.toDouble()).clamp(
-          0.0,
-          maxMs,
-        );
     final isOffline = OfflineCachePolicy.isValidAudioFile(track?.localPath);
 
-    final artwork = _buildArtwork(
-      context,
-      tokens,
-      state,
-      track,
-      wide
-          ? (tokens.coverSize + 92).clamp(240.0, 352.0)
-          : tokens.coverSize.clamp(170.0, 248.0),
-    );
+    final artwork = (_showLyrics && track != null)
+        ? SizedBox(
+            width: wide
+                ? (tokens.coverSize + 92).clamp(260.0, 380.0)
+                : double.infinity,
+            child: _SyncedLyricsBridge(
+              track: track,
+              onSeek: controller.seek,
+            ),
+          )
+        : _buildArtwork(
+            context,
+            tokens,
+            state,
+            track,
+            wide
+                ? (tokens.coverSize + 92).clamp(240.0, 352.0)
+                : tokens.coverSize.clamp(170.0, 248.0),
+          );
     final info = _buildInfo(context, tokens, state, track, wide: wide);
     final topSection = wide
         ? Row(
@@ -267,8 +289,6 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       tokens,
       state,
       controller,
-      maxMs: maxMs,
-      currentMs: currentMs,
     );
 
     return CallbackShortcuts(
@@ -291,6 +311,12 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
           controller.setVolume(state.volume - 0.05);
         },
         const SingleActivator(LogicalKeyboardKey.keyM): controller.toggleMute,
+        const SingleActivator(LogicalKeyboardKey.keyL): () {
+          if (track != null) setState(() => _showLyrics = !_showLyrics);
+        },
+        const SingleActivator(LogicalKeyboardKey.keyE): () {
+          showEqualizerSheet(context);
+        },
       },
       child: Focus(
         autofocus: true,
@@ -304,17 +330,32 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                 Positioned.fill(
                   child: RepaintBoundary(
                     child: IgnorePointer(
-                      child: ImageFiltered(
-                        imageFilter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                        child: Image.network(
-                          track.coverUrl!,
-                          cacheWidth: 128,
-                          filterQuality: FilterQuality.low,
-                          fit: BoxFit.cover,
-                          color: Colors.black.withValues(alpha: 0.78),
-                          colorBlendMode: BlendMode.darken,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image.network(
+                            track.coverUrl!,
+                            cacheWidth: 64,
+                            filterQuality: FilterQuality.low,
+                            fit: BoxFit.cover,
+                            color: Colors.black.withValues(alpha: 0.84),
+                            colorBlendMode: BlendMode.darken,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: const Alignment(0, -0.3),
+                                radius: 1.15,
+                                colors: [
+                                  tokens.accent.withValues(alpha: 0.14),
+                                  tokens.canvas.withValues(alpha: 0.65),
+                                  tokens.canvas.withValues(alpha: 0.90),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -357,6 +398,22 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                   ),
                   centerTitle: true,
                   actions: [
+                IconButton(
+                  key: const Key('full-player-eq-btn'),
+                  tooltip: 'Эквалайзер и звук',
+                  onPressed: () => showEqualizerSheet(context),
+                  icon: const Icon(Icons.graphic_eq_rounded),
+                ),
+                if (track != null)
+                  IconButton(
+                    key: const Key('full-player-lyrics-btn'),
+                    tooltip: _showLyrics ? 'Показать обложку' : 'Текст песни (.lrc)',
+                    onPressed: () => setState(() => _showLyrics = !_showLyrics),
+                    icon: Icon(
+                      _showLyrics ? Icons.album_outlined : Icons.lyrics_outlined,
+                      color: _showLyrics ? tokens.accent : null,
+                    ),
+                  ),
                 if (track != null)
                   IconButton(
                     key: const Key('full-player-add-playlist'),
@@ -439,7 +496,7 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                         if (wide) ...[
                           const SizedBox(height: 14),
                           Text(
-                            'ПРОБЕЛ — пауза  •  ← / → — ±5 сек  •  M — звук',
+                            'ПРОБЕЛ — пауза  •  ← / → — ±5 сек  •  M — звук  •  L — текст  •  E — EQ',
                             style: Theme.of(context).textTheme.labelMedium
                                 ?.copyWith(fontSize: 10, letterSpacing: 0.4),
                           ),
@@ -527,6 +584,11 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
                   ? Image.network(
                       track.coverUrl!,
                       key: ValueKey<String>(track.coverUrl!),
+                      cacheWidth: optimalCoverCacheWidth(
+                        context,
+                        size,
+                        maxPx: 768,
+                      ),
                       fit: BoxFit.cover,
                       width: size,
                       height: size,
@@ -724,15 +786,12 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     BuildContext context,
     DesignTokens tokens,
     PlayerUiState state,
-    PlayerController controller, {
-    required double maxMs,
-    required double currentMs,
-  }) {
+    PlayerController controller,
+  ) {
     final shuffleActive = state.isShuffleEnabled;
     final repeatActive = state.repeatMode != PlaybackRepeatMode.off;
     return FrostedGlassBox(
       borderRadius: tokens.cardRadius + 10,
-      blurSigma: 22,
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
       shadows: [
         BoxShadow(
@@ -743,50 +802,9 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
       ],
       child: Column(
         children: [
-          SliderTheme(
-            data: Theme.of(context).sliderTheme.copyWith(
-              trackHeight: _draggingSeekMs != null ? 7.0 : 4.5,
-              thumbShape: RoundSliderThumbShape(
-                enabledThumbRadius: _draggingSeekMs != null ? 9.0 : 7.0,
-              ),
-            ),
-            child: Slider(
-              key: const Key('full-player-slider'),
-              value: currentMs,
-              max: maxMs,
-              onChanged: state.hasTrack
-                  ? (val) {
-                      setState(() => _draggingSeekMs = val);
-                      controller.seek(Duration(milliseconds: val.round()));
-                    }
-                  : null,
-              onChangeEnd: state.hasTrack
-                  ? (val) {
-                      setState(() => _draggingSeekMs = null);
-                      controller.seek(Duration(milliseconds: val.round()));
-                    }
-                  : null,
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  _formatDuration(Duration(milliseconds: currentMs.round())),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-                Text(
-                  _formatDuration(state.duration),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
+          _FullPlayerSeekSection(
+            hasTrack: state.hasTrack,
+            onSeek: controller.seek,
           ),
           const SizedBox(height: 8),
           Row(
@@ -975,6 +993,108 @@ class _FullPlayerScreenState extends ConsumerState<FullPlayerScreen> {
     final mins = totalSecs ~/ 60;
     final secs = totalSecs % 60;
     return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+}
+
+class _FullPlayerSeekSection extends ConsumerStatefulWidget {
+  const _FullPlayerSeekSection({
+    required this.hasTrack,
+    required this.onSeek,
+  });
+
+  final bool hasTrack;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  ConsumerState<_FullPlayerSeekSection> createState() =>
+      _FullPlayerSeekSectionState();
+}
+
+class _FullPlayerSeekSectionState extends ConsumerState<_FullPlayerSeekSection> {
+  double? _draggingSeekMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final timing = ref.watch(
+      playerControllerProvider.select((s) => (s.position, s.duration)),
+    );
+    final maxMs = timing.$2.inMilliseconds > 0
+        ? timing.$2.inMilliseconds.toDouble()
+        : 1.0;
+    final currentMs = (_draggingSeekMs ?? timing.$1.inMilliseconds.toDouble())
+        .clamp(0.0, maxMs);
+
+    return RepaintBoundary(
+      child: Column(
+        children: [
+          SliderTheme(
+            data: Theme.of(context).sliderTheme.copyWith(
+              trackHeight: _draggingSeekMs != null ? 7.0 : 4.5,
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: _draggingSeekMs != null ? 9.0 : 7.0,
+              ),
+            ),
+            child: Slider(
+              key: const Key('full-player-slider'),
+              value: currentMs,
+              max: maxMs,
+              onChanged: widget.hasTrack
+                  ? (val) {
+                      setState(() => _draggingSeekMs = val);
+                      widget.onSeek(Duration(milliseconds: val.round()));
+                    }
+                  : null,
+              onChangeEnd: widget.hasTrack
+                  ? (val) {
+                      setState(() => _draggingSeekMs = null);
+                      widget.onSeek(Duration(milliseconds: val.round()));
+                    }
+                  : null,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  _FullPlayerScreenState._formatDuration(
+                    Duration(milliseconds: currentMs.round()),
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  _FullPlayerScreenState._formatDuration(timing.$2),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SyncedLyricsBridge extends ConsumerWidget {
+  const _SyncedLyricsBridge({
+    required this.track,
+    required this.onSeek,
+  });
+
+  final Track track;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final position = ref.watch(
+      playerControllerProvider.select((s) => s.position),
+    );
+    return LyricsPanel(track: track, position: position, onSeek: onSeek);
   }
 }
 

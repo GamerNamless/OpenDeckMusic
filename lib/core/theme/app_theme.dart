@@ -741,6 +741,26 @@ class SavedStylesNotifier extends Notifier<List<SavedUiStyle>> {
     state = next;
     unawaited(_persistCustom(next));
   }
+
+  /// Merges imported custom styles without duplicating existing IDs or names.
+  int mergeCustomStyles(List<SavedUiStyle> incoming) {
+    final existingIds = state.map((s) => s.id).toSet();
+    final existingNames = state.map((s) => s.name.trim().toLowerCase()).toSet();
+    final toAdd = <SavedUiStyle>[];
+    for (final s in incoming) {
+      if (s.isBuiltIn) continue;
+      if (existingIds.contains(s.id) ||
+          existingNames.contains(s.name.trim().toLowerCase())) {
+        continue;
+      }
+      toAdd.add(s);
+    }
+    if (toAdd.isEmpty) return 0;
+    final next = <SavedUiStyle>[...state, ...toAdd];
+    state = next;
+    unawaited(_persistCustom(next));
+    return toAdd.length;
+  }
 }
 
 final savedStylesProvider =

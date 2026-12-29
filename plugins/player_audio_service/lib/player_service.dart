@@ -94,6 +94,8 @@ abstract interface class PlayerService {
   Future<void> seek(Duration position);
   Future<void> setVolume(double volume);
   Future<void> setSpeed(double speed);
+  /// Optional libmpv/native audio filter chain (e.g. 10-band EQ + dynaudnorm).
+  Future<void> setAudioFilterChain(String filterChain);
   Future<void> stop();
   Future<void> dispose();
 }
@@ -239,6 +241,13 @@ class FakePlayerService implements PlayerService {
   @override
   Future<void> setSpeed(double speed) async {
     _speed = speed.clamp(0.25, 3.0);
+  }
+
+  String lastAudioFilterChain = '';
+
+  @override
+  Future<void> setAudioFilterChain(String filterChain) async {
+    lastAudioFilterChain = filterChain;
   }
 
   @override

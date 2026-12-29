@@ -29,3 +29,20 @@ plugins:
     config:
       autoCheckOnStart: true
       checkIntervalHours: 12
+  - id: system:cache_manager
+    config:
+      autoCleanTempOnStart: true
+      maxUnprotectedAudioMb: 0
+  - id: system:backup_scheduler
+    config:
+      enabled: false
+      intervalDays: 7
+      keepCopies: 5
+  - id: system:stats
+  - id: system:network_proxy
+    config:
+      proxyUrl: ""
+      dataSaver: false
+      retryAttempts: 3
+  - id: dsp:equalizer
+  - id: integration:lyrics

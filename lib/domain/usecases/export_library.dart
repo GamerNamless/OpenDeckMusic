@@ -15,6 +15,7 @@ class ExportLibraryResult {
     required this.likesCount,
     required this.audioFilesCount,
     required this.includedEncryptedTokens,
+    this.includedSettings = false,
   });
 
   final File zipFile;
@@ -23,6 +24,7 @@ class ExportLibraryResult {
   final int likesCount;
   final int audioFilesCount;
   final bool includedEncryptedTokens;
+  final bool includedSettings;
 }
 
 /// Exports the entire library (tracks, playlists, likes as cross-platform JSON +
@@ -40,6 +42,7 @@ class ExportLibraryUseCase {
     required Directory outputDirectory,
     bool includeEncryptedTokens = false,
     String? passphrase,
+    Map<String, dynamic>? settings,
     bool shareFile = false,
     String? fileName,
   }) async {
@@ -97,6 +100,7 @@ class ExportLibraryUseCase {
         likes: likes,
         cacheFiles: cacheFiles,
         encryptedTokensEnvelope: encryptedTokensEnvelope,
+        settings: settings,
       ),
     );
 
@@ -117,6 +121,7 @@ class ExportLibraryUseCase {
       likesCount: likes.length,
       audioFilesCount: cacheFiles.length,
       includedEncryptedTokens: encryptedTokensEnvelope != null,
+      includedSettings: settings != null,
     );
   }
 }

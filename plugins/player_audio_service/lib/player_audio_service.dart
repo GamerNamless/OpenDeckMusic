@@ -298,6 +298,17 @@ class DirectMediaKitPlayerService implements PlayerService {
   }
 
   @override
+  Future<void> setAudioFilterChain(String filterChain) async {
+    if (_disposed) return;
+    final platform = _player.platform;
+    if (platform is mk.NativePlayer) {
+      try {
+        await platform.setProperty('af', filterChain);
+      } catch (_) {}
+    }
+  }
+
+  @override
   Future<void> stop() async {
     if (_disposed) return;
     _isLoadingMedia = false;
@@ -1036,6 +1047,11 @@ class AudioServicePlayerService implements PlayerService {
   Future<void> setSpeed(double speed) async {
     _speed = speed.clamp(0.25, 3.0);
     await _player.setSpeed(_speed);
+  }
+
+  @override
+  Future<void> setAudioFilterChain(String filterChain) async {
+    // Mobile just_audio backend ignores desktop libmpv filter chains gracefully.
   }
 
   @override

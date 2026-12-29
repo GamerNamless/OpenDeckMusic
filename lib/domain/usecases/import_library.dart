@@ -13,6 +13,7 @@ class ImportLibrarySummary {
     required this.likesImported,
     required this.audioFilesRestored,
     required this.tokensRestored,
+    this.settings,
   });
 
   final int tracksImported;
@@ -20,6 +21,7 @@ class ImportLibrarySummary {
   final int likesImported;
   final int audioFilesRestored;
   final int tokensRestored;
+  final Map<String, dynamic>? settings;
 }
 
 /// Unpacks a portable OpenDeck Music ZIP backup on a new device, restores cached
@@ -78,6 +80,7 @@ class ImportLibraryUseCase {
       likesImported: bundle.likes.length,
       audioFilesRestored: bundle.restoredAudioFiles.length,
       tokensRestored: tokensRestored,
+      settings: bundle.settings,
     );
   }
 }

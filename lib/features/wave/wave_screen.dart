@@ -6,6 +6,7 @@ import 'package:opendeck_music_source_api/music_source_api.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/audio/offline_cache_policy.dart';
+import '../../shared/widgets/artwork_cache.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import '../player/player_controller.dart';
 import 'playlist_dialogs.dart';
@@ -876,7 +877,7 @@ class _TrackCover extends StatelessWidget {
         height: 42,
         child: Image.network(
           coverUrl!,
-          cacheWidth: 128,
+          cacheWidth: optimalCoverCacheWidth(context, 44),
           filterQuality: FilterQuality.low,
           fit: BoxFit.cover,
           errorBuilder: (_, _, _) => fallback(),

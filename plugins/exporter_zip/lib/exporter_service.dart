@@ -9,6 +9,7 @@ class LibraryBackupPayload {
     required this.likes,
     this.cacheFiles = const <String, File>{},
     this.encryptedTokensEnvelope,
+    this.settings,
   });
 
   final List<String> services;
@@ -22,6 +23,9 @@ class LibraryBackupPayload {
   /// Optional encrypted token envelope (`tokens.enc.json`), only populated when
   /// the user explicitly opted in with a passphrase.
   final Map<String, dynamic>? encryptedTokensEnvelope;
+
+  /// Optional appearance, custom styles & app preferences (`settings.json`).
+  final Map<String, dynamic>? settings;
 }
 
 /// Decoded contents returned by [ExporterService.importZip].
@@ -33,6 +37,7 @@ class ImportedLibraryBundle {
     required this.likes,
     required this.restoredAudioFiles,
     this.encryptedTokensEnvelope,
+    this.settings,
   });
 
   final Map<String, dynamic> manifest;
@@ -41,6 +46,7 @@ class ImportedLibraryBundle {
   final List<Map<String, dynamic>> likes;
   final List<File> restoredAudioFiles;
   final Map<String, dynamic>? encryptedTokensEnvelope;
+  final Map<String, dynamic>? settings;
 }
 
 /// Contract registered on `AppContext` by `exporter:*` plugins.

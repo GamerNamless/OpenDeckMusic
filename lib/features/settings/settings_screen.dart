@@ -6,12 +6,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:opendeck_music_source_api/music_source_api.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/audio/equalizer_plugin.dart';
 import '../../core/di/database_provider.dart';
 import '../../core/di/kernel_provider.dart';
 import '../../core/logging/app_logger.dart';
 import '../../core/plugins/plugin_catalog.dart';
 import '../../core/router/app_router.dart';
 import '../../core/system/background_mode.dart';
+import '../../core/system/diagnostic_bundle.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/system_update_plugin.dart';
 import '../../core/update/update_checker.dart';
@@ -19,15 +21,20 @@ import '../../core/update/update_installer.dart';
 import '../../domain/usecases/export_library.dart';
 import '../../domain/usecases/import_library.dart';
 import '../auth/auth_controller.dart';
+import '../player/widgets/equalizer_sheet.dart';
 import '../../shared/widgets/smooth_animations.dart';
 import 'widgets/appearance_customization_panel.dart';
 import 'widgets/appearance_studio_window.dart';
 import 'widgets/log_viewer_card.dart';
+import 'widgets/settings_chrome.dart';
+import 'widgets/storage_and_stats_panel.dart';
 import 'widgets/update_dialog.dart';
 
 enum _SettingsSection {
   all,
   appearance,
+  sound,
+  storage,
   background,
   general,
   visibilityAndPlugins,
@@ -47,6 +54,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   _SettingsSection _activeSection = _SettingsSection.all;
   bool _includeEncryptedTokens = false;
+  bool _includeAppearanceSync = true;
   bool _backupBusy = false;
   String? _backupStatus;
 
@@ -104,6 +112,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final isar = await ref.read(isarServiceProvider.future);
       final exportDir = await getApplicationDocumentsDirectory();
 
+      final settingsPayload = _includeAppearanceSync
+          ? <String, dynamic>{
+              'appearance': ref.read(appearanceProvider).toJson(),
+              'customStyles': ref
+                  .read(savedStylesProvider)
+                  .where((s) => !s.isBuiltIn)
+                  .map((s) => s.toJson())
+                  .toList(),
+              'pluginVisibility': ref.read(pluginVisibilityProvider).toJson(),
+              'equalizer': ref.read(equalizerControllerProvider).toJson(),
+            }
+          : null;
+
       final result =
           await ExportLibraryUseCase(
             context: kernel.context,
@@ -112,6 +133,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             outputDirectory: exportDir,
             includeEncryptedTokens: _includeEncryptedTokens,
             passphrase: passphrase,
+            settings: settingsPayload,
             shareFile: true,
           );
 
@@ -222,13 +244,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 '${summary.audioFilesRestored} файлов кэша.',
           );
 
+      var stylesMerged = 0;
+      var appliedSettings = false;
+      final restoredSettings = summary.settings;
+      if (restoredSettings != null) {
+        final rawAppearance = restoredSettings['appearance'];
+        if (rawAppearance is Map<String, dynamic>) {
+          ref
+              .read(appearanceProvider.notifier)
+              .applySettings(AppearanceSettings.fromJson(rawAppearance));
+          appliedSettings = true;
+        }
+        final rawStyles = restoredSettings['customStyles'];
+        if (rawStyles is List) {
+          final parsed = rawStyles
+              .whereType<Map<String, dynamic>>()
+              .map(SavedUiStyle.fromJson)
+              .toList();
+          stylesMerged = ref
+              .read(savedStylesProvider.notifier)
+              .mergeCustomStyles(parsed);
+        }
+        final rawVis = restoredSettings['pluginVisibility'];
+        if (rawVis is Map<String, dynamic>) {
+          ref
+              .read(pluginVisibilityProvider.notifier)
+              .applyState(PluginVisibilityState.fromJson(rawVis));
+          appliedSettings = true;
+        }
+        final rawEq = restoredSettings['equalizer'];
+        if (rawEq is Map<String, dynamic>) {
+          await ref
+              .read(equalizerControllerProvider.notifier)
+              .restoreFromJson(rawEq);
+          appliedSettings = true;
+        }
+      }
+
       if (mounted) {
         setState(() {
           _backupStatus =
               'Импортировано: ${summary.tracksImported} треков, '
               '${summary.playlistsImported} плейлистов, '
               '${summary.audioFilesRestored} файлов кэша, '
-              '${summary.tokensRestored} токенов.';
+              '${summary.tokensRestored} токенов'
+              '${appliedSettings ? ', настройки/оформление восстановлены' : ''}'
+              '${stylesMerged > 0 ? ' (+$stylesMerged стилей)' : ''}.';
         });
       }
     } catch (error, stack) {
@@ -311,6 +372,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         _activeSection == _SettingsSection.all ||
         _activeSection == _SettingsSection.appearance ||
         _activeSection == _SettingsSection.general;
+    final showSound = _activeSection == _SettingsSection.sound;
+    final showStorage = _activeSection == _SettingsSection.storage;
     final showBackground =
         _activeSection == _SettingsSection.all ||
         _activeSection == _SettingsSection.background;
@@ -371,7 +434,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 // Quick-Hub overview cards (Samsung One UI / Apple Settings style)
-                _SettingsQuickHub(
+                SettingsQuickHub(
                   connectedCount: connectedCount,
                   totalServices: totalServices,
                   updateState: updateState,
@@ -402,7 +465,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       key: const Key('settings-section-tabs'),
                       scrollDirection: Axis.horizontal,
                       children: [
-                        _SettingsNavPill(
+                        SettingsNavPill(
                           key: const Key('settings-tab-all'),
                           label: 'Все',
                           selected: _activeSection == _SettingsSection.all,
@@ -410,7 +473,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             () => _activeSection = _SettingsSection.all,
                           ),
                         ),
-                        _SettingsNavPill(
+                        SettingsNavPill(
                           key: const Key('settings-tab-appearance'),
                           icon: Icons.palette_outlined,
                           label: 'Внешний вид',
@@ -420,7 +483,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             () => _activeSection = _SettingsSection.appearance,
                           ),
                         ),
-                        _SettingsNavPill(
+                        SettingsNavPill(
+                          key: const Key('settings-tab-sound'),
+                          icon: Icons.graphic_eq_rounded,
+                          label: 'Звук',
+                          selected: _activeSection == _SettingsSection.sound,
+                          onTap: () => setState(
+                            () => _activeSection = _SettingsSection.sound,
+                          ),
+                        ),
+                        SettingsNavPill(
+                          key: const Key('settings-tab-storage'),
+                          icon: Icons.cleaning_services_outlined,
+                          label: 'Хранилище',
+                          selected: _activeSection == _SettingsSection.storage,
+                          onTap: () => setState(
+                            () => _activeSection = _SettingsSection.storage,
+                          ),
+                        ),
+                        SettingsNavPill(
                           key: const Key('settings-tab-background'),
                           icon: Icons.layers_outlined,
                           label: 'Фон и трей',
@@ -430,7 +511,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             () => _activeSection = _SettingsSection.background,
                           ),
                         ),
-                        _SettingsNavPill(
+                        SettingsNavPill(
                           key: const Key('settings-tab-general'),
                           icon: Icons.link_rounded,
                           label: 'Сервисы',
@@ -439,7 +520,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             () => _activeSection = _SettingsSection.general,
                           ),
                         ),
-                        _SettingsNavPill(
+                        SettingsNavPill(
                           key: const Key('settings-tab-plugins'),
                           icon: Icons.visibility_outlined,
                           label: 'Вкладки',
@@ -451,7 +532,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 _SettingsSection.visibilityAndPlugins,
                           ),
                         ),
-                        _SettingsNavPill(
+                        SettingsNavPill(
                           key: const Key('settings-tab-diagnostics'),
                           icon: Icons.system_update_rounded,
                           label: errorCount > 0
@@ -477,7 +558,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     children: [
                       if (showServices) ...[
                         // 1. Streaming Services & Per-Source Ad Filters
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.link_rounded,
                           title: 'Музыкальные сервисы',
                           subtitle: 'Аккаунты, рекомендации и фильтрация рекламы',
@@ -548,7 +629,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   runSpacing: 10,
                                   children: [
                                     for (final service in services)
-                                      _SettingsServiceBadge(
+                                      SettingsServiceBadge(
                                         name: service.displayName,
                                         status: service.isConnected
                                             ? 'Подключён'
@@ -634,7 +715,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       // 2. Full Appearance & Style Customization Studio
                       if (showAppearance) ...[
                         if (showServices) const SizedBox(height: 20),
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.palette_outlined,
                           title: 'Внешний вид и кастомизация',
                           subtitle: 'Стили, палитра цветов, карточки и компоновка',
@@ -643,10 +724,36 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         const AppearanceCustomizationPanel(),
                       ],
 
+                      if (showSound) ...[
+                        const SettingsGroupHeader(
+                          icon: Icons.graphic_eq_rounded,
+                          title: 'Звук и сеть',
+                          subtitle: '10-полосный эквалайзер, ReplayGain, прокси и экономия трафика',
+                        ),
+                        const SizedBox(height: 10),
+                        const EqualizerPanel(),
+                        const SizedBox(height: 12),
+                        const NetworkPolicyCard(),
+                      ],
+
+                      if (showStorage) ...[
+                        const SettingsGroupHeader(
+                          icon: Icons.cleaning_services_outlined,
+                          title: 'Хранилище, бэкапы и статистика',
+                          subtitle: 'Безопасная очистка кэша без удаления треков, автоснимки и история',
+                        ),
+                        const SizedBox(height: 10),
+                        const CacheManagerCard(),
+                        const SizedBox(height: 12),
+                        const BackupSchedulerCard(),
+                        const SizedBox(height: 12),
+                        const ListeningStatsCard(),
+                      ],
+
                       // 2.5 Background Playback & Windows System Tray
                       if (showBackground) ...[
                         const SizedBox(height: 20),
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.layers_outlined,
                           title: 'Фоновый режим и системный трей',
                           subtitle: 'Поведение окна при закрытии и фон воспроизведения',
@@ -735,7 +842,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       // on the dedicated Plugins page.
                       if (showPluginsSection) ...[
                         const SizedBox(height: 20),
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.visibility_outlined,
                           title: 'Отображение вкладок',
                           subtitle: 'Управление панелью навигации и переходом к плагинам',
@@ -809,7 +916,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       // 4. Event & Error Logs + Backup + Updates
                       if (showDiagnostics) ...[
                         const SizedBox(height: 20),
-                        _SettingsGroupHeader(
+                        SettingsGroupHeader(
                           key: _logsSectionKey,
                           icon: Icons.terminal_rounded,
                           title: 'Диагностика и логи',
@@ -817,10 +924,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                         const SizedBox(height: 10),
                         const LogViewerCard(),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            key: const Key('settings-export-diagnostics-btn'),
+                            onPressed: () async {
+                              try {
+                                final file = await exportDiagnosticBundle(
+                                  logs: logs,
+                                  kernel: kernelAsync.value,
+                                );
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Диагностический архив сохранён: ${file.path}',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Ошибка: $e')),
+                                  );
+                                }
+                              }
+                            },
+                            icon: const Icon(Icons.bug_report_outlined, size: 16),
+                            label: const Text('Собрать диагностический ZIP (без токенов)'),
+                          ),
+                        ),
 
                         // 5. Library Backup (ZIP)
                         const SizedBox(height: 20),
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.archive_outlined,
                           title: 'Перенос библиотеки (ZIP)',
                           subtitle: 'Резервная копия треков, плейлистов, лайков и кэша',
@@ -846,6 +985,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   style: Theme.of(context).textTheme.bodySmall,
                                 ),
                                 const SizedBox(height: 8),
+                                CheckboxListTile(
+                                  key: const Key(
+                                    'backup-include-appearance-checkbox',
+                                  ),
+                                  contentPadding: EdgeInsets.zero,
+                                  value: _includeAppearanceSync,
+                                  onChanged: _backupBusy
+                                      ? null
+                                      : (val) {
+                                          setState(
+                                            () => _includeAppearanceSync =
+                                                val ?? true,
+                                          );
+                                        },
+                                  title: const Text(
+                                    'Включить оформление и пользовательские стили',
+                                  ),
+                                  subtitle: const Text(
+                                    'Переносит палитру, скругления, раскладку и сохранённые стили',
+                                  ),
+                                ),
                                 CheckboxListTile(
                                   key: const Key(
                                     'backup-include-tokens-checkbox',
@@ -908,7 +1068,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
                         // 6. Updates (driven by system:update_checker kernel module)
                         const SizedBox(height: 20),
-                        const _SettingsGroupHeader(
+                        const SettingsGroupHeader(
                           icon: Icons.system_update_rounded,
                           title: 'Системные обновления',
                           subtitle: 'Модуль проверки новых версий на GitHub Releases',
@@ -1038,328 +1198,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SettingsGroupHeader extends StatelessWidget {
-  const _SettingsGroupHeader({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: tokens.accent.withValues(alpha: 0.14),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: tokens.accent.withValues(alpha: 0.3)),
-          ),
-          child: Icon(icon, size: 17, color: tokens.accent),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SettingsNavPill extends StatelessWidget {
-  const _SettingsNavPill({
-    super.key,
-    this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData? icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    return Padding(
-      padding: const EdgeInsets.only(right: 4),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: Duration(
-              milliseconds: (160 * tokens.animationScale).round().clamp(0, 320),
-            ),
-            curve: Curves.easeOutCubic,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              color: selected
-                  ? tokens.accent.withValues(alpha: 0.20)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: selected
-                    ? tokens.accent.withValues(alpha: 0.5)
-                    : Colors.transparent,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[
-                  Icon(
-                    icon,
-                    size: 15,
-                    color: selected ? tokens.accent : tokens.textSecondary,
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? tokens.textPrimary : tokens.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SettingsQuickHub extends StatelessWidget {
-  const _SettingsQuickHub({
-    required this.connectedCount,
-    required this.totalServices,
-    required this.updateState,
-    required this.updateModuleMounted,
-    required this.errorCount,
-    required this.onTapServices,
-    required this.onTapAppearance,
-    required this.onTapUpdates,
-    required this.onTapLogs,
-  });
-
-  final int connectedCount;
-  final int totalServices;
-  final SystemUpdateState updateState;
-  final bool updateModuleMounted;
-  final int errorCount;
-  final VoidCallback onTapServices;
-  final VoidCallback onTapAppearance;
-  final VoidCallback onTapUpdates;
-  final VoidCallback onTapLogs;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    final updateSubtitle = !updateModuleMounted
-        ? 'Модуль выкл.'
-        : updateState.isChecking
-        ? 'Проверка…'
-        : updateState.hasUpdate
-        ? 'Доступна ${updateState.lastResult?.latestVersion}'
-        : 'v${UpdateChecker.currentAppVersion}';
-
-    final tiles = [
-      (
-        icon: Icons.link_rounded,
-        title: 'Сервисы',
-        subtitle: '$connectedCount / $totalServices активны',
-        highlight: connectedCount > 0,
-        onTap: onTapServices,
-      ),
-      (
-        icon: Icons.auto_fix_high_rounded,
-        title: 'Редактор стиля',
-        subtitle: 'Цвета и компоновка',
-        highlight: false,
-        onTap: onTapAppearance,
-      ),
-      (
-        icon: Icons.system_update_rounded,
-        title: 'Обновления',
-        subtitle: updateSubtitle,
-        highlight: updateState.hasUpdate,
-        onTap: onTapUpdates,
-      ),
-      (
-        icon: Icons.terminal_rounded,
-        title: 'Диагностика',
-        subtitle: errorCount > 0 ? 'Ошибок: $errorCount' : 'Ошибок нет',
-        highlight: errorCount > 0,
-        onTap: onTapLogs,
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cols = constraints.maxWidth >= 680 ? 4 : 2;
-        final spacing = 8.0;
-        final tileWidth =
-            (constraints.maxWidth - spacing * (cols - 1)) / cols;
-        return Wrap(
-          spacing: spacing,
-          runSpacing: spacing,
-          children: [
-            for (final t in tiles)
-              SizedBox(
-                width: tileWidth,
-                child: HoverLiftCard(
-                  onTap: t.onTap,
-                  borderRadius: tokens.cardRadius,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: t.highlight
-                              ? tokens.accent.withValues(alpha: 0.18)
-                              : tokens.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          t.icon,
-                          size: 16,
-                          color:
-                              t.highlight ? tokens.accent : tokens.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              t.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              t.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(fontSize: 11),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _SettingsServiceBadge extends StatelessWidget {
-  const _SettingsServiceBadge({
-    required this.name,
-    required this.status,
-    required this.connected,
-    required this.onTap,
-  });
-
-  final String name;
-  final String status;
-  final bool connected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: tokens.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: connected
-                ? tokens.accentSecondary.withValues(alpha: 0.45)
-                : tokens.borderSubtle,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                color: connected
-                    ? tokens.accentSecondary
-                    : tokens.textSecondary,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  style: Theme.of(context).textTheme.titleMedium
-                      ?.copyWith(fontSize: 13),
-                ),
-                Text(status, style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
-          ],
         ),
       ),
     );
