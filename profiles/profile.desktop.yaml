@@ -4,6 +4,11 @@ plugins:
     config:
       probeLabel: desktop-probe
       tickMs: 500
+  - id: system:network_proxy
+    config:
+      proxyUrl: ""
+      dataSaver: false
+      retryAttempts: 3
   - id: music_source:yandex
     config:
       filterAds: true
@@ -18,6 +23,9 @@ plugins:
   - id: ui:theme_dark
   - id: exporter:zip
   - id: integration:lastfm_scrobbler
+  - id: integration:discord_rpc
+    config:
+      applicationId: ""
   - id: integration:streamer_overlay
     config:
       port: 43830
@@ -39,10 +47,8 @@ plugins:
       intervalDays: 7
       keepCopies: 5
   - id: system:stats
-  - id: system:network_proxy
+  - id: system:hotkeys
     config:
-      proxyUrl: ""
-      dataSaver: false
-      retryAttempts: 3
+      enabled: true
   - id: dsp:equalizer
   - id: integration:lyrics

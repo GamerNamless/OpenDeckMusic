@@ -141,11 +141,14 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
   void setShowTrayTrackTooltip(bool enabled) =>
       _update(state.copyWith(showTrayTrackTooltip: enabled));
 
-  Future<void> hideToTray() async {
-    if (!Platform.isWindows) return;
+  Future<bool> hideToTray() async {
+    if (!Platform.isWindows) return false;
     try {
-      await _channel.invokeMethod<void>('hideToTray');
-    } catch (_) {}
+      final ok = await _channel.invokeMethod<bool>('hideToTray');
+      return ok ?? true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> updateTrayTooltip(String text) async {
@@ -160,6 +163,7 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
     required String artist,
     required bool isPlaying,
     required double progress,
+    bool isMuted = false,
   }) async {
     if (!Platform.isWindows) return;
     try {
@@ -167,8 +171,16 @@ class BackgroundModeNotifier extends Notifier<BackgroundModeSettings> {
         'title': title,
         'artist': artist,
         'isPlaying': isPlaying,
+        'isMuted': isMuted,
         'progress': progress.clamp(0.0, 1.0),
       });
+    } catch (_) {}
+  }
+
+  Future<void> setGlobalHotkeysEnabled(bool enabled) async {
+    if (!Platform.isWindows) return;
+    try {
+      await _channel.invokeMethod<void>('setGlobalHotkeysEnabled', enabled);
     } catch (_) {}
   }
 

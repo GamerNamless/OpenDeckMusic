@@ -92,9 +92,10 @@ class DiskCoverCache {
   }
 }
 
-/// Drop-in cover image widget combining DPR-aware `cacheWidth` and optional
-/// persistent disk caching under `<cacheDir>/covers/`.
-class CachedArtworkImage extends StatelessWidget {
+/// Drop-in cover image widget combining DPR-aware `cacheWidth` and real
+/// persistent disk caching under `<cacheDir>/covers/` (gracefully falls back
+/// to `Image.network` when offline cache isn't ready yet or in headless tests).
+class CachedArtworkImage extends StatefulWidget {
   const CachedArtworkImage({
     super.key,
     required this.url,
@@ -104,6 +105,8 @@ class CachedArtworkImage extends StatelessWidget {
     this.filterQuality = FilterQuality.low,
     this.width,
     this.height,
+    this.proxyUrl,
+    this.dataSaver = false,
   });
 
   final String url;
@@ -113,17 +116,69 @@ class CachedArtworkImage extends StatelessWidget {
   final FilterQuality filterQuality;
   final double? width;
   final double? height;
+  final String? proxyUrl;
+  final bool dataSaver;
+
+  @override
+  State<CachedArtworkImage> createState() => _CachedArtworkImageState();
+}
+
+class _CachedArtworkImageState extends State<CachedArtworkImage> {
+  File? _cachedFile;
+  String? _loadedUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _lookup();
+  }
+
+  @override
+  void didUpdateWidget(covariant CachedArtworkImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _cachedFile = null;
+      _lookup();
+    }
+  }
+
+  void _lookup() {
+    if (Platform.environment['FLUTTER_TEST'] == 'true') return;
+    final url = widget.url;
+    _loadedUrl = url;
+    DiskCoverCache.getOrFetch(
+      url,
+      proxyUrl: widget.proxyUrl,
+      skipNetworkFetch: widget.dataSaver,
+    ).then((file) {
+      if (mounted && _loadedUrl == url && file != null && file.existsSync()) {
+        setState(() => _cachedFile = file);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final cacheW = optimalCoverCacheWidth(context, widget.logicalSize);
+    if (_cachedFile != null && _cachedFile!.existsSync()) {
+      return Image.file(
+        _cachedFile!,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        cacheWidth: cacheW,
+        filterQuality: widget.filterQuality,
+        errorBuilder: widget.errorBuilder,
+      );
+    }
     return Image.network(
-      url,
-      width: width,
-      height: height,
-      fit: fit,
-      cacheWidth: optimalCoverCacheWidth(context, logicalSize),
-      filterQuality: filterQuality,
-      errorBuilder: errorBuilder,
+      widget.url,
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      cacheWidth: cacheW,
+      filterQuality: widget.filterQuality,
+      errorBuilder: widget.errorBuilder,
     );
   }
 }

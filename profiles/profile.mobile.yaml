@@ -4,6 +4,11 @@ plugins:
     config:
       probeLabel: mobile-probe
       tickMs: 500
+  - id: system:network_proxy
+    config:
+      proxyUrl: ""
+      dataSaver: false
+      retryAttempts: 3
   - id: music_source:yandex
     config:
       filterAds: true
@@ -34,10 +39,5 @@ plugins:
       intervalDays: 7
       keepCopies: 5
   - id: system:stats
-  - id: system:network_proxy
-    config:
-      proxyUrl: ""
-      dataSaver: false
-      retryAttempts: 3
   - id: dsp:equalizer
   - id: integration:lyrics

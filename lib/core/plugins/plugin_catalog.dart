@@ -215,6 +215,26 @@ abstract final class PluginCatalog {
       isConfigurable: true,
     ),
     PluginDescriptor(
+      id: 'system:hotkeys',
+      title: 'Глобальные горячие клавиши',
+      category: PluginCategory.system,
+      description:
+          'Медиа-клавиши и сочетания Ctrl+Alt+Space/←/→/M работают даже '
+          'при свёрнутом в трей окне (Windows Win32 RegisterHotKey).',
+      icon: Icons.keyboard_rounded,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
+      id: 'integration:discord_rpc',
+      title: 'Discord Rich Presence',
+      category: PluginCategory.tools,
+      description:
+          'Отображает текущий трек и прогресс в статусе Discord Desktop '
+          'через локальный IPC без сторонних библиотек (безопасный offline fallback).',
+      icon: Icons.headset_mic_outlined,
+      isConfigurable: true,
+    ),
+    PluginDescriptor(
       id: 'integration:streamer_overlay',
       title: 'Алерт для стримеров (OBS Overlay)',
       category: PluginCategory.tools,

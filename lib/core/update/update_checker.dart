@@ -127,10 +127,10 @@ class UpdateChecker {
   }) : _platform = platformOverride ?? defaultTargetPlatform;
 
   static const currentAppVersion = AppVersion(
-    major: 1,
-    minor: 9,
+    major: 2,
+    minor: 0,
     patch: 0,
-    buildNumber: 28,
+    buildNumber: 29,
   );
 
   final String repositorySlug;

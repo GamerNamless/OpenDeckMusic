@@ -26,6 +26,8 @@ import '../lyrics/lyrics_plugin.dart';
 import '../plugins/plugin_catalog.dart';
 import '../system/backup_scheduler_plugin.dart';
 import '../system/cache_manager_plugin.dart';
+import '../system/discord_rpc_plugin.dart';
+import '../system/global_hotkeys_plugin.dart';
 import '../system/listening_stats_plugin.dart';
 import '../system/network_proxy_plugin.dart';
 import '../update/system_update_plugin.dart';
@@ -222,6 +224,14 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
       ..register(
         LyricsPlugin.pluginId,
         () => LyricsPlugin(httpClient: ref.read(lyricsHttpClientProvider)),
+      )
+      ..register(
+        GlobalHotkeysPlugin.pluginId,
+        () => GlobalHotkeysPlugin(onToggle: ref.read(globalHotkeysToggleProvider)),
+      )
+      ..register(
+        DiscordRpcPlugin.pluginId,
+        () => DiscordRpcPlugin(logHub: logHub),
       );
     _registry = registry;
 
@@ -455,6 +465,19 @@ class KernelController extends AsyncNotifier<KernelRuntimeState> {
       if (manager.isMounted(pluginId)) {
         await manager.unmount(pluginId);
         await manager.mount(registry.create(pluginId), config: merged);
+      }
+      if (pluginId == NetworkPolicyPlugin.pluginId) {
+        for (final sourceId in const <String>[
+          YandexMusicSourcePlugin.pluginId,
+          SpotifyMusicSourcePlugin.pluginId,
+          YouTubeMusicSourcePlugin.pluginId,
+        ]) {
+          if (manager.isMounted(sourceId)) {
+            final srcConfig = _effectiveConfigFor(sourceId);
+            await manager.unmount(sourceId);
+            await manager.mount(registry.create(sourceId), config: srcConfig);
+          }
+        }
       }
       logHub.info(
         'Kernel',

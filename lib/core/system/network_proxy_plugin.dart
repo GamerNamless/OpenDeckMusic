@@ -98,6 +98,7 @@ class NetworkPolicyPlugin implements Plugin {
 
   static const pluginId = 'system:network_proxy';
   static const serviceName = NetworkPolicyService.serviceName;
+  static const httpClientFactoryServiceName = 'system:http_client_factory';
 
   @override
   String get id => pluginId;
@@ -120,6 +121,10 @@ class NetworkPolicyPlugin implements Plugin {
     ctx.effect(() {
       ctx.onDisposeAsync(service.dispose);
       ctx.provide<NetworkPolicyService>(serviceName, service);
+      ctx.provide<http.Client Function()>(
+        httpClientFactoryServiceName,
+        service.createPackageHttpClient,
+      );
     });
   }
 

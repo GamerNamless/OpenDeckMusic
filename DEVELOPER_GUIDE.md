@@ -1,6 +1,6 @@
 # 📘 OpenDeck Music — Полное техническое руководство разработчика
 
-> Актуально для версии **1.7.0** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
+> Актуально для версии **2.0.0** (единая кодовая база **Flutter + Pure-Rust DSP** для **Windows, Android, Linux, macOS, iOS**).
 
 ---
 
@@ -350,3 +350,13 @@ dart test plugins/music_source_youtube/test plugins/music_source_spotify/test
 | После возврата назад (`⏮`) следующий трек перескакивает вперёд | Не сохранён стек возврата или повторное событие `completed` | `_forwardHistory` и `_awaitingNewTrackPlayback` в [player_controller.dart](lib/features/player/player_controller.dart) |
 | Ошибка Android Lint `List.removeLast()` при сборке APK | Баг AGP 9.x на JDK 17 в `:webview_flutter_android:lintVitalAnalyzeRelease` | Отключение `lintVital` в [android/build.gradle.kts](android/build.gradle.kts) |
 | Поломка `.bat` скриптов в Windows с кириллицей | UTF-8/LF или неэкранированный `&` в `cmd.exe` | `.bat` хранить строго в ASCII + CRLF, а русскую логику выносить в `.ps1` (UTF-8 BOM + CRLF) |
+
+---
+
+## 11. Что нового в v2.0.0
+
+- **Windows-трей и Neon Glass мини-плеер** (`windows/runner/flutter_window.*`): `TaskbarCreated` после перезапуска Explorer, retry-таймер `NIM_ADD`, защита от скрытия без иконки, debounce `WM_ACTIVATE`, контекстное меню ПКМ, кнопка Mute, карточка 380×152, кнопка скрытия в футере сайдбара и фикс потери обновлений в `PlayerController._pushToStreamerOverlay()`.
+- **Новые модули ядра**: `system:hotkeys` (Win32 `RegisterHotKey` + легенда в Настройках) и `integration:discord_rpc` (pure-Dart IPC для Discord Desktop без падений в офлайне).
+- **Единый прокси для источников**: `system:network_proxy` экспортирует `system:http_client_factory`, монтируется раньше источников в YAML и при изменении настроек автоматически перезагружает `yandex` / `spotify` / `youtube_music`.
+- **Звук и кэш**: аппаратный `AndroidEqualizer` + `AndroidLoudnessEnhancer`, плавный кроссфейд `0–10 сек`, реальный дисковый кэш обложек `DiskCoverCache`.
+- **Коллекция и UX**: добавление онлайн-радио (`http/https`, `M3U`, `PLS`), копирование плейлиста в локальный за 1 клик и лёгкий диалог первого запуска (`allowOnboardingProvider`).

@@ -1019,7 +1019,10 @@ class YandexMusicSourcePlugin implements Plugin {
     final vault =
         ctx.tryGet<TokenVault>(TokenVault.serviceName) ?? InMemoryTokenVault();
     final ownsClient = _injectedClient == null;
-    final client = _injectedClient ?? http.Client();
+    final clientFactory = ctx.tryGet<http.Client Function()>(
+      'system:http_client_factory',
+    );
+    final client = _injectedClient ?? clientFactory?.call() ?? http.Client();
 
     ctx.effect(() {
       if (ownsClient) {

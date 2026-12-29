@@ -174,10 +174,14 @@ class PlayerController extends Notifier<PlayerUiState> {
     ref.read(backgroundModeProvider.notifier).bindTrayActionHandler((action) {
       if (action == 'togglePlayPause') {
         unawaited(togglePlayPause());
+      } else if (action == 'pause') {
+        if (state.isPlaying) unawaited(togglePlayPause());
       } else if (action == 'skipNext') {
         unawaited(skipNext());
       } else if (action == 'skipPrevious') {
         unawaited(skipPrevious());
+      } else if (action == 'toggleMute') {
+        unawaited(toggleMute());
       }
     });
 
@@ -399,12 +403,6 @@ class PlayerController extends Notifier<PlayerUiState> {
   }
 
   void _pushToStreamerOverlay({bool force = false}) {
-    final ctx = ref.read(kernelProvider).value?.context;
-    final overlay = ctx?.tryGet<StreamerOverlayService>(
-      StreamerOverlayService.serviceName,
-    );
-    if (overlay == null) return;
-
     final track = state.currentTrack;
     final now = DateTime.now();
     final trackChanged = track?.key != _lastOverlayTrackKey;
@@ -418,6 +416,8 @@ class PlayerController extends Notifier<PlayerUiState> {
     _lastOverlayPlaying = state.isPlaying;
     _lastOverlayPushAt = now;
 
+    // Always update Windows System Tray mini-player & tooltip regardless of
+    // whether `integration:streamer_overlay` is mounted!
     if (trackChanged) {
       final tip = track != null
           ? 'OpenDeck Music — ${track.artist} - ${track.title}'
@@ -433,16 +433,34 @@ class PlayerController extends Notifier<PlayerUiState> {
             title: track?.title ?? 'OpenDeck Music',
             artist: track?.artist ?? 'Плеер не активен',
             isPlaying: state.isPlaying,
+            isMuted: state.isMuted,
             progress: state.progress,
           ),
     );
 
-    overlay.updatePlayback(
-      track: track,
-      isPlaying: state.isPlaying,
-      position: state.position,
-      duration: state.duration,
+    final ctx = ref.read(kernelProvider).value?.context;
+    final overlay = ctx?.tryGet<StreamerOverlayService>(
+      StreamerOverlayService.serviceName,
     );
+    if (overlay != null) {
+      overlay.updatePlayback(
+        track: track,
+        isPlaying: state.isPlaying,
+        position: state.position,
+        duration: state.duration,
+      );
+    }
+    final discord = ctx?.tryGet<Object>('integration:discord_rpc');
+    if (discord != null) {
+      ctx?.emit('player:state_changed', <String, Object?>{
+        'title': track?.title ?? '',
+        'artist': track?.artist ?? '',
+        'album': track?.album ?? '',
+        'isPlaying': state.isPlaying,
+        'positionMs': state.position.inMilliseconds,
+        'durationMs': state.duration.inMilliseconds,
+      });
+    }
   }
 
   Future<AppContext?> _ensureContext() async {
@@ -693,15 +711,35 @@ class PlayerController extends Notifier<PlayerUiState> {
         );
       }
 
-      await player.setVolume(state.isMuted ? 0.0 : state.volume);
-      await player.setSpeed(state.speed);
+      final targetVol = state.isMuted ? 0.0 : state.volume;
       final eqService = ctx.tryGet<EqualizerService>(EqualizerService.serviceName);
+      final crossfadeSec = eqService?.state.value.crossfadeSeconds ?? 0;
+      if (crossfadeSec > 0 && state.isPlaying && targetVol > 0.05) {
+        final steps = 4;
+        final stepMs = (crossfadeSec * 120).clamp(40, 220);
+        for (var i = steps - 1; i >= 1; i--) {
+          await player.setVolume(targetVol * (i / steps));
+          await Future<void>.delayed(Duration(milliseconds: stepMs));
+          if (reqId != _playRequestId) return;
+        }
+      }
+      await player.setVolume(crossfadeSec > 0 ? 0.05 : targetVol);
+      await player.setSpeed(state.speed);
       if (eqService != null) {
         await eqService.applyToPlayer();
       }
       if (reqId != _playRequestId) return;
 
       await player.playTrack(track, playbackSource);
+      if (crossfadeSec > 0 && targetVol > 0.05 && reqId == _playRequestId) {
+        final steps = 4;
+        final stepMs = (crossfadeSec * 120).clamp(40, 220);
+        for (var i = 1; i <= steps; i++) {
+          await Future<void>.delayed(Duration(milliseconds: stepMs));
+          if (reqId != _playRequestId) return;
+          await player.setVolume(targetVol * (i / steps));
+        }
+      }
     } catch (error, stack) {
       if (reqId != _playRequestId) return;
       logHub.error(

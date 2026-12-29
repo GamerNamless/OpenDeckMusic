@@ -12,6 +12,7 @@ import '../player/player_controller.dart';
 import '../wave/playlist_dialogs.dart';
 import '../wave/playlist_preferences.dart';
 import '../wave/wave_controller.dart';
+import 'radio_stream_dialog.dart';
 
 /// Dedicated "Коллекция" playlists gallery displaying all playlists across
 /// Yandex, Spotify, YouTube Music, Local folders, and custom OpenDeck playlists
@@ -85,6 +86,29 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
         onToggleHidden: () => selectedHidden
             ? hiddenPlaylistsNotifier.show(selected.key)
             : hiddenPlaylistsNotifier.hide(selected.key),
+        onCopyToLocal: selected.tracks.isNotEmpty
+            ? () async {
+                final copyName = '${selected.name} (копия)';
+                final created = await feedNotifier.createPlaylist(
+                  name: copyName,
+                  description: 'Перенесено из ${selected.source}',
+                );
+                if (created != null) {
+                  for (final t in selected.tracks) {
+                    await feedNotifier.addTrackToPlaylist(created, t);
+                  }
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Создана локальная копия «$copyName» (${selected.tracks.length} тр.)',
+                        ),
+                      ),
+                    );
+                  }
+                }
+              }
+            : null,
         onDeletePlaylist: selected.source == 'custom'
             ? () async {
                 final confirmed = await confirmDeletePlaylistDialog(
@@ -137,6 +161,12 @@ class _CollectionsScreenState extends ConsumerState<CollectionsScreen> {
       appBar: AppBar(
         title: const Text('Коллекция'),
         actions: [
+          IconButton(
+            key: const Key('collections-add-radio-btn'),
+            tooltip: 'Добавить радио / URL-поток',
+            onPressed: () => showAddRadioStreamDialog(context, ref),
+            icon: const Icon(Icons.radio_rounded, size: 20),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 4),
             child: FilledButton.tonalIcon(
@@ -731,6 +761,7 @@ class _PlaylistDetailView extends StatelessWidget {
     required this.onPlayIndex,
     required this.onToggleLike,
     required this.onToggleHidden,
+    this.onCopyToLocal,
     this.onRemoveTrack,
     this.onDeletePlaylist,
   });
@@ -745,6 +776,7 @@ class _PlaylistDetailView extends StatelessWidget {
   final ValueChanged<int> onPlayIndex;
   final ValueChanged<Track> onToggleLike;
   final VoidCallback onToggleHidden;
+  final VoidCallback? onCopyToLocal;
   final ValueChanged<Track>? onRemoveTrack;
   final VoidCallback? onDeletePlaylist;
 
@@ -769,6 +801,13 @@ class _PlaylistDetailView extends StatelessWidget {
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: const Text('Играть все'),
               ),
+            ),
+          if (onCopyToLocal != null)
+            IconButton(
+              key: const Key('collection-detail-copy-local'),
+              tooltip: 'Скопировать в свой плейлист',
+              onPressed: onCopyToLocal,
+              icon: const Icon(Icons.copy_all_rounded, size: 20),
             ),
           IconButton(
             key: const Key('collection-detail-hide'),
@@ -889,6 +928,7 @@ Color _sourceColor(String source, Color fallback) => switch (source) {
   'youtube' => const Color(0xFFFF4E45),
   'local' => const Color(0xFF38BDF8),
   'custom' => const Color(0xFFB388FF),
+  'radio' => const Color(0xFF06B6D4),
   _ => fallback,
 };
 
@@ -898,5 +938,6 @@ String _sourceLabel(String source) => switch (source) {
   'youtube' => 'YouTube',
   'local' => 'Локально',
   'custom' => 'Мой',
+  'radio' => 'Радио',
   _ => source,
 };

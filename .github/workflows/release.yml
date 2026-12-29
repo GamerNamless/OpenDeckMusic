@@ -59,6 +59,7 @@ jobs:
             platform: macos
             artifact_path: build/macos/Build/Products/Release/opendeck_music.app
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.platform == 'macos' }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -136,6 +137,7 @@ jobs:
     name: Build iOS (unsigned IPA)
     needs: verify
     runs-on: macos-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

@@ -94,8 +94,15 @@ abstract interface class PlayerService {
   Future<void> seek(Duration position);
   Future<void> setVolume(double volume);
   Future<void> setSpeed(double speed);
-  /// Optional libmpv/native audio filter chain (e.g. 10-band EQ + dynaudnorm).
+  /// Applies optional desktop `libmpv` audio filter chain OR Android EQ bands.
   Future<void> setAudioFilterChain(String filterChain);
+  /// Structured equalizer config for cross-platform engines (Android `just_audio` EQ).
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> gainsDb,
+    required double preampDb,
+    required bool normalizeLoudness,
+  });
   Future<void> stop();
   Future<void> dispose();
 }
@@ -249,6 +256,14 @@ class FakePlayerService implements PlayerService {
   Future<void> setAudioFilterChain(String filterChain) async {
     lastAudioFilterChain = filterChain;
   }
+
+  @override
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> gainsDb,
+    required double preampDb,
+    required bool normalizeLoudness,
+  }) async {}
 
   @override
   Future<void> stop() async {

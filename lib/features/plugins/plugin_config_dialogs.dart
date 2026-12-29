@@ -6,6 +6,8 @@ import '../../core/di/kernel_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/system/backup_scheduler_plugin.dart';
 import '../../core/system/cache_manager_plugin.dart';
+import '../../core/system/discord_rpc_plugin.dart';
+import '../../core/system/global_hotkeys_plugin.dart';
 import '../../core/system/network_proxy_plugin.dart';
 import '../../core/update/system_update_plugin.dart';
 import '../player/widgets/equalizer_sheet.dart';
@@ -294,6 +296,67 @@ Future<void> openPluginConfigDialog(
       await ref.read(kernelProvider.notifier).updatePluginConfig(plugin.id, {
         'proxyUrl': saved.trim(),
       });
+    }
+    return;
+  }
+
+  if (plugin.id == GlobalHotkeysPlugin.pluginId) {
+    var enabled = (plugin.config['enabled'] as bool?) ?? true;
+    final saved = await showDialog<bool?>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (_, setDialogState) => AlertDialog(
+          title: const Text('Глобальные горячие клавиши'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Включить перехват клавиш (Windows)'),
+                subtitle: const Text(
+                  'Media Play/Pause/Next/Prev и Ctrl+Alt+Space/←/→/M',
+                ),
+                value: enabled,
+                onChanged: (v) => setDialogState(() => enabled = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(null),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(enabled),
+              child: const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != null) {
+      await ref
+          .read(kernelProvider.notifier)
+          .updatePluginConfig(plugin.id, {'enabled': saved});
+    }
+    return;
+  }
+
+  if (plugin.id == DiscordRpcPlugin.pluginId) {
+    final saved = await showDialog<String?>(
+      context: context,
+      builder: (_) => _SingleFieldConfigDialog(
+        title: 'Discord Rich Presence',
+        label: 'Discord Application ID (пусто = отключено)',
+        hint: '123456789012345678',
+        initialValue: (plugin.config['applicationId'] as String?) ?? '',
+      ),
+    );
+    if (saved != null) {
+      await ref
+          .read(kernelProvider.notifier)
+          .updatePluginConfig(plugin.id, {'applicationId': saved.trim()});
     }
     return;
   }

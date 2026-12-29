@@ -14,6 +14,7 @@ import '../../core/plugins/plugin_catalog.dart';
 import '../../core/router/app_router.dart';
 import '../../core/system/background_mode.dart';
 import '../../core/system/diagnostic_bundle.dart';
+import '../../core/system/global_hotkeys_plugin.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/update/system_update_plugin.dart';
 import '../../core/update/update_checker.dart';
@@ -836,6 +837,113 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                           ),
                         ),
+                        if (Platform.isWindows) ...[
+                          const SizedBox(height: 12),
+                          Card(
+                            key: const Key('settings-hotkeys-card'),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                              child: Builder(
+                                builder: (context) {
+                                  final hotkeyPlugin = kernelAsync.value?.plugins
+                                      .where(
+                                        (p) =>
+                                            p.id == GlobalHotkeysPlugin.pluginId,
+                                      )
+                                      .firstOrNull;
+                                  final hotkeysActive =
+                                      (hotkeyPlugin?.isMounted ?? false) &&
+                                      ((hotkeyPlugin?.config['enabled']
+                                              as bool?) ??
+                                          true);
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      SwitchListTile(
+                                        key: const Key(
+                                          'settings-global-hotkeys-switch',
+                                        ),
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const Text(
+                                          'Глобальные горячие клавиши',
+                                        ),
+                                        subtitle: const Text(
+                                          'Управление плеером даже из свёрнутого в трей состояния',
+                                        ),
+                                        value: hotkeysActive,
+                                        onChanged: (enabled) {
+                                          final kernel = ref.read(
+                                            kernelProvider.notifier,
+                                          );
+                                          if (enabled &&
+                                              !(hotkeyPlugin?.isMounted ??
+                                                  false)) {
+                                            kernel.setPluginEnabled(
+                                              GlobalHotkeysPlugin.pluginId,
+                                              enabled: true,
+                                            );
+                                          }
+                                          kernel.updatePluginConfig(
+                                            GlobalHotkeysPlugin.pluginId,
+                                            {'enabled': enabled},
+                                          );
+                                        },
+                                      ),
+                                      const Divider(height: 16),
+                                      for (final item
+                                          in HotkeyLegendItem.defaults)
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 3,
+                                          ),
+                                          child: Wrap(
+                                            spacing: 10,
+                                            runSpacing: 4,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: tokens.surfaceElevated,
+                                                  borderRadius:
+                                                      BorderRadius.circular(7),
+                                                  border: Border.all(
+                                                    color: tokens.borderSubtle,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  item.combo,
+                                                  softWrap: true,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall
+                                                      ?.copyWith(
+                                                        fontFamily: 'monospace',
+                                                      ),
+                                                ),
+                                              ),
+                                              Text(
+                                                item.description,
+                                                style: Theme.of(
+                                                  context,
+                                                ).textTheme.bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
 
                       // 3. Navigation visibility. Plugin lifecycle/autostart/config live

@@ -12,6 +12,8 @@ import 'package:opendeck_music/core/audio/equalizer_plugin.dart';
 import 'package:opendeck_music/core/lyrics/lyrics_plugin.dart';
 import 'package:opendeck_music/core/system/backup_scheduler_plugin.dart';
 import 'package:opendeck_music/core/system/cache_manager_plugin.dart';
+import 'package:opendeck_music/core/system/discord_rpc_plugin.dart';
+import 'package:opendeck_music/core/system/global_hotkeys_plugin.dart';
 import 'package:opendeck_music/core/system/listening_stats_plugin.dart';
 import 'package:opendeck_music/core/system/network_proxy_plugin.dart';
 import 'package:opendeck_music/core/update/system_update_plugin.dart';
@@ -65,7 +67,9 @@ void main() {
         ..register(ListeningStatsPlugin.pluginId, ListeningStatsPlugin.new)
         ..register(NetworkPolicyPlugin.pluginId, NetworkPolicyPlugin.new)
         ..register(EqualizerPlugin.pluginId, EqualizerPlugin.new)
-        ..register(LyricsPlugin.pluginId, LyricsPlugin.new);
+        ..register(LyricsPlugin.pluginId, LyricsPlugin.new)
+        ..register(GlobalHotkeysPlugin.pluginId, GlobalHotkeysPlugin.new)
+        ..register(DiscordRpcPlugin.pluginId, DiscordRpcPlugin.new);
     }
 
     test('mounts EVERY plugin in profile.mobile.yaml and profile.desktop.yaml with strict: true',

@@ -69,6 +69,7 @@ class EqualizerPanel extends ConsumerWidget {
     final eq = ref.watch(equalizerControllerProvider);
     final ctrl = ref.read(equalizerControllerProvider.notifier);
     final isDesktopMpv = Platform.isWindows || Platform.isLinux;
+    final isAndroidEq = Platform.isAndroid;
 
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,7 +87,9 @@ class EqualizerPanel extends ConsumerWidget {
                   Text(
                     isDesktopMpv
                         ? 'Применяется в реальном времени (libmpv)'
-                        : 'Настройки сохраняются (DSP-применение активно на Windows/Linux)',
+                        : isAndroidEq
+                        ? 'Аппаратный Android EQ + LoudnessEnhancer'
+                        : 'Настройки сохраняются (DSP на ПК/Android)',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
@@ -124,6 +127,32 @@ class EqualizerPanel extends ConsumerWidget {
           ),
           value: eq.normalizeLoudness,
           onChanged: ctrl.setNormalizeLoudness,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Text(
+              'Плавный кроссфейд между треками',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const Spacer(),
+            Text(
+              eq.crossfadeSeconds == 0 ? 'Выкл' : '${eq.crossfadeSeconds} сек',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: tokens.accent,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+        Slider(
+          key: const Key('eq-crossfade-slider'),
+          value: eq.crossfadeSeconds.toDouble().clamp(0, 10),
+          min: 0,
+          max: 10,
+          divisions: 10,
+          onChanged: (v) => ctrl.setCrossfadeSeconds(v.round()),
         ),
         const SizedBox(height: 6),
         Row(

@@ -88,6 +88,7 @@ class EqualizerState {
     this.bandGainsDb = const <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     this.preampDb = 0.0,
     this.normalizeLoudness = false,
+    this.crossfadeSeconds = 0,
   });
 
   final bool enabled;
@@ -95,6 +96,8 @@ class EqualizerState {
   final List<double> bandGainsDb;
   final double preampDb;
   final bool normalizeLoudness;
+  /// Gentle track-switch volume crossfade (`0` = disabled, `1..10` seconds).
+  final int crossfadeSeconds;
 
   /// Builds a valid `libmpv` `af` filter chain string (empty when bypassed).
   String toMpvFilterChain() {
@@ -125,6 +128,7 @@ class EqualizerState {
     List<double>? bandGainsDb,
     double? preampDb,
     bool? normalizeLoudness,
+    int? crossfadeSeconds,
   }) {
     return EqualizerState(
       enabled: enabled ?? this.enabled,
@@ -132,6 +136,7 @@ class EqualizerState {
       bandGainsDb: bandGainsDb ?? this.bandGainsDb,
       preampDb: preampDb ?? this.preampDb,
       normalizeLoudness: normalizeLoudness ?? this.normalizeLoudness,
+      crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
     );
   }
 
@@ -141,6 +146,7 @@ class EqualizerState {
     'bandGainsDb': bandGainsDb,
     'preampDb': preampDb,
     'normalizeLoudness': normalizeLoudness,
+    'crossfadeSeconds': crossfadeSeconds,
   };
 
   static EqualizerState fromJson(Map<String, dynamic> json) {
@@ -162,6 +168,7 @@ class EqualizerState {
         12.0,
       ),
       normalizeLoudness: (json['normalizeLoudness'] as bool?) ?? false,
+      crossfadeSeconds: ((json['crossfadeSeconds'] as int?) ?? 0).clamp(0, 10),
     );
   }
 }
@@ -217,7 +224,14 @@ class EqualizerService {
   Future<void> applyToPlayer() async {
     final player = playerResolver?.call();
     if (player == null) return;
-    await player.setAudioFilterChain(state.value.toMpvFilterChain());
+    final s = state.value;
+    await player.setAudioFilterChain(s.toMpvFilterChain());
+    await player.setEqualizer(
+      enabled: s.enabled,
+      gainsDb: s.bandGainsDb,
+      preampDb: s.preampDb,
+      normalizeLoudness: s.normalizeLoudness,
+    );
   }
 
   Future<void> dispose() async {
@@ -309,6 +323,9 @@ class EqualizerController extends Notifier<EqualizerState> {
 
   Future<void> setPreamp(double db) async =>
       _service()?.update(state.copyWith(preampDb: db.clamp(-12.0, 12.0)));
+
+  Future<void> setCrossfadeSeconds(int seconds) async =>
+      _service()?.update(state.copyWith(crossfadeSeconds: seconds.clamp(0, 10)));
 
   Future<void> setBandGain(int index, double db) async {
     final next = List<double>.from(state.bandGainsDb);

@@ -309,6 +309,16 @@ class DirectMediaKitPlayerService implements PlayerService {
   }
 
   @override
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> gainsDb,
+    required double preampDb,
+    required bool normalizeLoudness,
+  }) async {
+    // Desktop libmpv uses `setAudioFilterChain`.
+  }
+
+  @override
   Future<void> stop() async {
     if (_disposed) return;
     _isLoadingMedia = false;
@@ -837,7 +847,12 @@ class LocalHttpStreamRelay {
 
 /// Mobile/macOS [PlayerService] backed by `just_audio` + `audio_service`.
 class AudioServicePlayerService implements PlayerService {
-  AudioServicePlayerService._(this._player, this._handler) {
+  AudioServicePlayerService._(
+    this._player,
+    this._handler, [
+    this._androidEqualizer,
+    this._androidLoudnessEnhancer,
+  ]) {
     _subscriptions.add(_player.playerStateStream.listen((_) => _emitState()));
     _subscriptions.add(_player.positionStream.listen((_) => _emitState()));
     _subscriptions.add(
@@ -850,15 +865,25 @@ class AudioServicePlayerService implements PlayerService {
   static Future<AudioServicePlayerService> create({
     bool enableBackgroundService = true,
   }) async {
-    // Music apps need the media AudioAttributes + audio focus so calls,
-    // headphones and other apps can pause/duck playback correctly.
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
-    } catch (_) {
-      // Audio-session configuration is unavailable on some test/CI hosts.
-    }
-    final player = AudioPlayer();
+    } catch (_) {}
+
+    final isAndroid =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    final androidEq = isAndroid ? AndroidEqualizer() : null;
+    final androidLoudness = isAndroid ? AndroidLoudnessEnhancer() : null;
+    final player = isAndroid
+        ? AudioPlayer(
+            audioPipeline: AudioPipeline(
+              androidAudioEffects: <AndroidAudioEffect>[
+                androidEq!,
+                androidLoudness!,
+              ],
+            ),
+          )
+        : AudioPlayer();
     OpenDeckAudioHandler? handler;
     if (enableBackgroundService) {
       try {
@@ -881,11 +906,18 @@ class AudioServicePlayerService implements PlayerService {
         handler = null;
       }
     }
-    return AudioServicePlayerService._(player, handler);
+    return AudioServicePlayerService._(
+      player,
+      handler,
+      androidEq,
+      androidLoudness,
+    );
   }
 
   final AudioPlayer _player;
   final OpenDeckAudioHandler? _handler;
+  final AndroidEqualizer? _androidEqualizer;
+  final AndroidLoudnessEnhancer? _androidLoudnessEnhancer;
   final LocalHttpStreamRelay _streamRelay = LocalHttpStreamRelay();
   final StreamController<PlayerSnapshot> _stateController =
       StreamController<PlayerSnapshot>.broadcast();
@@ -1051,7 +1083,46 @@ class AudioServicePlayerService implements PlayerService {
 
   @override
   Future<void> setAudioFilterChain(String filterChain) async {
-    // Mobile just_audio backend ignores desktop libmpv filter chains gracefully.
+    // Desktop libmpv filter chain; Android uses `setEqualizer`.
+  }
+
+  @override
+  Future<void> setEqualizer({
+    required bool enabled,
+    required List<double> gainsDb,
+    required double preampDb,
+    required bool normalizeLoudness,
+  }) async {
+    final eq = _androidEqualizer;
+    if (eq != null) {
+      try {
+        await eq.setEnabled(enabled);
+        final params = await eq.parameters.timeout(const Duration(seconds: 2));
+        final bands = params.bands;
+        final minDb = params.minDecibels;
+        final maxDb = params.maxDecibels;
+        for (var i = 0; i < bands.length; i++) {
+          final srcIdx = gainsDb.isEmpty
+              ? 0
+              : ((i / bands.length) * gainsDb.length)
+                    .floor()
+                    .clamp(0, gainsDb.length - 1);
+          final target = (gainsDb[srcIdx] + preampDb).clamp(minDb, maxDb);
+          await bands[i].setGain(target);
+        }
+      } catch (_) {}
+    }
+    final loudness = _androidLoudnessEnhancer;
+    if (loudness != null) {
+      try {
+        await loudness.setEnabled(normalizeLoudness || preampDb > 0.5);
+        if (normalizeLoudness) {
+          await loudness.setTargetGain(2.5);
+        } else if (preampDb > 0.5) {
+          await loudness.setTargetGain(preampDb.clamp(0.0, 6.0));
+        }
+      } catch (_) {}
+    }
   }
 
   @override
